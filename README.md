@@ -32,6 +32,7 @@ cd robot-security-timelapse-v1.0.0-macos-arm64
 ## Features
 - Captures time-lapse frames from the default Mac camera at configurable intervals
 - Synchronized audio capture from the default microphone
+- Timestamp watermark burned into every video frame (wall clock, top-right)
 - Graceful shutdown handles `Ctrl+C` safely to ensure valid, playable output files
 - Built-in disk space monitoring (stops gracefully if free space drops below 5GB)
 - Hardware-accelerated H.264 encoding

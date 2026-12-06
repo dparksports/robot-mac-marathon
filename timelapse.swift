@@ -1,4 +1,6 @@
 import AVFoundation
+import AppKit
+import CoreGraphics
 import Foundation
 
 // Atomic flag for signal-safe shutdown
@@ -25,6 +27,15 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     private let audioQueue = DispatchQueue(label: "timelapse.audio")
     private var hasAudioDevice = false
     private var writerStarted = false
+
+    // Timestamp watermark (formatter shared; attributes rebuilt per frame resolution)
+    private static let stampFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return fmt
+    }()
+    private var stampAttrs: [NSAttributedString.Key: Any]?
+    private var stampAttrsWidth = 0
 
     init(interval: TimeInterval = 1.0) {
         self.captureInterval = interval
@@ -306,6 +317,8 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
 
         guard let input = videoWriterInput, input.isReadyForMoreMediaData else { return }
 
+        drawTimestamp(on: pixelBuffer)
+
         if adaptor!.append(pixelBuffer, withPresentationTime: pts) {
             frameCount += 1
             if frameCount % 60 == 0 {
@@ -331,6 +344,58 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         if !input.append(sampleBuffer) {
             // Don't spam — just silently skip failed audio appends
         }
+    }
+
+    // MARK: - Timestamp watermark
+
+    /// Burns the wall-clock capture time into the frame's pixels (top-right).
+    /// Runs after the ready-check and before append, so dropped frames stay untouched.
+    private func drawTimestamp(on pixelBuffer: CVPixelBuffer) {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+
+        // Text attributes depend on frame size — rebuild only when it changes
+        if stampAttrsWidth != width {
+            let fontSize = max(16.0, CGFloat(width) / 48.0)
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black
+            shadow.shadowBlurRadius = max(2.0, fontSize / 12.0)
+            stampAttrs = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .medium),
+                .foregroundColor: NSColor.white,
+                .shadow: shadow,
+            ]
+            stampAttrsWidth = width
+        }
+        guard let attrs = stampAttrs else { return }
+
+        // Draw directly over the BGRA buffer: little-endian ARGB == BGRA bytes
+        CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+
+        guard let base = CVPixelBufferGetBaseAddress(pixelBuffer),
+              let ctx = CGContext(
+                data: base,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                    | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return }
+
+        let text = Self.stampFormatter.string(from: Date()) as NSString
+        let size = text.size(withAttributes: attrs)
+        let margin = max(12.0, CGFloat(width) / 48.0)
+
+        // AppKit drawing is y-up like CGBitmapContext — no flip needed
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        text.draw(at: NSPoint(x: CGFloat(width) - size.width - margin,
+                              y: CGFloat(height) - size.height - margin),
+                  withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
     }
 }
 
