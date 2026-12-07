@@ -155,6 +155,8 @@ FEATURES = [
              "prompt": "Frames sampled per file for the watermark check"},
             {"flag": "--no-stamp", "type": "bool", "default": "n",
              "prompt": "Skip the watermark presence check [y/n]"},
+            {"flag": "--decode", "type": "bool", "default": "n",
+             "prompt": "Decode the burned-in wall clock and cross-check timestamps [y/n]"},
             {"flag": "--output", "type": "str", "default": "coverage_report.html",
              "prompt": "Report output path"},
         ],

@@ -202,7 +202,32 @@ For each timelapse recording, frames are sampled and the v1.2.0 burned-in timest
 | `STAMP GAPS` | Some frames lack it — frames written by a broken or modified recorder |
 | `no watermark` | Recorded before v1.2.0, or the stamp was removed |
 
-This is a presence heuristic, not a full read-back of the timestamp (a decode layer is future work) — but because the stamp is part of the encoded pixels, its presence in every frame is what makes footage independently verifiable.
+This is a presence heuristic, not a full read-back of the timestamp — for that, see the next section.
+
+### Watermark verification: reading the wall clock back (`--decode`)
+
+`--decode` goes further and **reads the burned-in timestamp from the pixels**, then cross-checks it. The stamp always contains exactly 18 visible glyphs in a fixed pattern (`DDDD-DD-DD DD:DD:DD`); the decoder thresholds the stamp region, segments the glyphs, rejects anything that doesn't match the expected 18-glyph layout, and classifies the digit slots against reference templates rendered by `stamp_templates.swift` — the same font (`monospacedDigitSystemFont`) and the same size formula the recorder uses.
+
+Build the template generator once, next to the analysis tools:
+
+```bash
+swiftc stamp_templates.swift -o stamp_templates
+```
+
+`detect_gaps.py --decode` then samples ~25 frames per recording and applies three cross-checks:
+
+| Cross-check | Verdict | Catches |
+|---|---|---|
+| decoded time vs filename + PTS, per sample | `VERIFIED` (max Δ ≤ `--stamp-tolerance`, default 2s) | nothing wrong — the healthy case, proven |
+| consistent Δ ≠ 0 across all samples | `CLOCK OFFSET +Xs` | system clock changed after recording — the stamp shifts, container timing doesn't |
+| Δ varies between samples | `SPLICE SUSPECTED` | frames inserted or replaced inside a file (e.g. frozen-frame inserts, which freeze the stamp while PTS advances) |
+| last stamp of file N vs first of file N+1, vs the gap map | `boundary verified` / `boundary conflict` | renamed or replaced files that look contiguous — filenames can lie, pixels can't |
+
+```bash
+.venv/bin/python detect_gaps.py --decode
+```
+
+Limits, stated plainly: this verifies **self-consistency, not cryptographic authenticity** — it catches accidents and naive tampering (deletions, renames, splices from tools without the recorder), not footage re-stamped by someone controlling the recorder itself. At aggressive bitrates glyphs can blur; the decoder never guesses — undecodable samples are reported as unreadable, never as a wrong time.
 
 ### Usage
 
@@ -223,6 +248,10 @@ Output: `coverage_report.html` — a visual timeline per mode (green recorded / 
 | `--gap-threshold <sec>` | `60` | Uncovered seconds that count as a gap |
 | `--stamp-samples <n>` | `9` | Frames sampled per file for the watermark check |
 | `--no-stamp` | — | Skip the watermark presence check |
+| `--decode` | — | Decode the burned-in wall clock and cross-check timestamps |
+| `--decode-samples <n>` | `25` | Frames sampled per file in `--decode` mode |
+| `--stamp-tolerance <sec>` | `2` | Decoded-vs-expected drift that still verifies |
+| `--templates <dir>` | `templates` | Directory for `stamp_templates` glyph output |
 | `--output <html>` | `coverage_report.html` | Report path |
 
 ## Security Mode (Extended Battery)

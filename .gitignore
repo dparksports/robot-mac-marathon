@@ -8,6 +8,8 @@ ffmpeg-darwin-arm64
 ffmpeg-darwin-arm64.gz
 timelapse
 timelapse_security
+stamp_templates
+templates/
 
 # macOS
 .DS_Store

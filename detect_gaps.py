@@ -52,6 +52,8 @@ except ImportError:
 GAP_THRESHOLD = 60.0        # seconds; anything below is a routine relaunch hole
 STAMP_SAMPLES = 9           # frames sampled per file for the stamp check
 STAMP_MIN_FRACTION = 0.03   # white-pixel fraction in the stamp region that means "present"
+DECODE_SAMPLES = 25         # frames sampled per file in --decode mode
+STAMP_TOLERANCE = 2.0       # seconds of decoded-vs-expected drift that still verifies
 TL_PREFIX = "timelapse_"
 AUDIO_PREFIX = "audio_"
 
@@ -178,10 +180,212 @@ def check_stamp_region(png_path, region):
     return white / len(pixels)
 
 
+def probe_video_size(path):
+    """(width, height) of a video's first video stream, or (0, 0)."""
+    info = run_ffprobe(path, "-show_streams")
+    for stream in info.get("streams", []):
+        if stream.get("codec_type") == "video":
+            return int(stream.get("width", 0)), int(stream.get("height", 0))
+    return 0, 0
+
+
+_templates_cache = {}
+
+
+def get_templates_for_width(templates_dir, width):
+    """Load (and cache) glyph templates for one frame width; None if unavailable."""
+    key = (templates_dir, width)
+    if key not in _templates_cache:
+        _templates_cache[key] = load_templates(templates_dir, width)
+    return _templates_cache[key]
+
+
 def sample_stamp_presence(path, duration, num_samples):
     """[(t, fraction)] of white pixels in the stamp region at evenly-spaced times.
 
-    fraction is None when the frame could not be extracted.
+    fraction is None when the frame could not be extracted. Thin wrapper over
+    analyze_stamps for presence-only mode.
+    """
+    presence, _decoded = analyze_stamps(path, duration, num_samples, templates=None)
+    return presence
+
+
+# ── Watermark decode: read the burned-in wall clock back ──────────────────
+
+# Visible glyph layout of "yyyy-MM-dd HH:mm:ss": 19 chars, the space invisible.
+# Visible pattern: DDDD - DD - DD DD : DD : DD  → exactly 18 glyphs.
+STAMP_VISIBLE_PATTERN = (["digit"] * 4 + ["minus"] + ["digit"] * 2 + ["minus"] +
+                         ["digit"] * 4 + ["colon"] + ["digit"] * 2 +
+                         ["colon"] + ["digit"] * 2)
+STAMP_GLYPHS_EXPECTED = 18
+STAMP_CELL = 24               # normalization size for glyph masks
+GLYPH_MATCH_MIN = 0.25        # min IoU for separator slots
+STAMP_INK_THRESHOLD = 160     # decode ink level: HEVC thins white strokes, so
+                              # this sits well above shadow (~80) but below the
+                              # 200 presence check so hollowed glyphs still fill
+TEMPLATES_BIN = "stamp_templates"
+
+
+def load_templates(templates_dir, width):
+    """{char: bool-mask list} for one frame width, or None if unavailable.
+
+    Templates are rendered by stamp_templates (the recorder's exact font and
+    size formula), then binarized, cropped to ink and normalized.
+    """
+    width_dir = os.path.join(templates_dir, str(width))
+    if not os.path.isdir(width_dir):
+        if os.access(TEMPLATES_BIN, os.X_OK):
+            subprocess.run([f"./{TEMPLATES_BIN}", "--width", str(width),
+                            "--out", templates_dir],
+                           capture_output=True, timeout=30)
+        if not os.path.isdir(width_dir):
+            return None
+    chars = {name: ch for ch, name in
+             [(c, c) for c in "0123456789"] + [("-", "minus"), (":", "colon")]}
+    templates = {}
+    for name, ch in chars.items():
+        path = os.path.join(width_dir, f"{name}.png")
+        if not os.path.isfile(path):
+            return None
+        img = Image.open(path).convert("L")
+        mask = [px < 128 for px in img.getdata()]
+        w, h = img.size
+        templates[ch] = normalize_glyph(mask, w, h)
+    return templates
+
+
+def normalize_glyph(mask, w, h):
+    """Crop a bool mask to its ink bbox and resize to STAMP_CELL × STAMP_CELL."""
+    xs = [i % w for i, ink in enumerate(mask) if ink]
+    ys = [i // w for i, ink in enumerate(mask) if ink]
+    if not xs or not ys:
+        return [False] * (STAMP_CELL * STAMP_CELL)
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    gw, gh = x1 - x0 + 1, y1 - y0 + 1
+    cropped = [mask[(y0 + gy) * w + (x0 + gx)]
+               for gy in range(gh) for gx in range(gw)]
+    # Nearest-neighbour resize to the cell
+    out = []
+    for cy in range(STAMP_CELL):
+        sy = min(gh - 1, cy * gh // STAMP_CELL)
+        for cx in range(STAMP_CELL):
+            sx = min(gw - 1, cx * gw // STAMP_CELL)
+            out.append(cropped[sy * gw + sx])
+    return out
+
+
+def iou(a, b):
+    inter = sum(1 for x, y in zip(a, b) if x and y)
+    union = sum(1 for x, y in zip(a, b) if x or y)
+    return inter / union if union else 0.0
+
+
+def segment_glyphs(region_mask, region_w, region_h):
+    """Left-to-right glyph boxes via column runs of ink. [(x0, y0, x1, y1)].
+
+    Column runs (not connected components) are deliberate: HEVC thins stroke
+    interiors until glyphs become hollow outlines, and a colon's dots can sit
+    in adjacent columns — column projection keeps each glyph one box.
+    """
+    col_ink = []
+    for x in range(region_w):
+        col_ink.append(any(region_mask[y * region_w + x] for y in range(region_h)))
+    boxes = []
+    x = 0
+    while x < region_w:
+        if not col_ink[x]:
+            x += 1
+            continue
+        x0 = x
+        while x < region_w and col_ink[x]:
+            x += 1
+        x1 = x - 1
+        ys = [y for y in range(region_h)
+              if any(region_mask[y * region_w + xx] for xx in range(x0, x1 + 1))]
+        boxes.append((x0, min(ys), x1, max(ys)))
+    return boxes
+
+
+def decode_stamp(png_path, region, templates):
+    """Decode the wall clock in the stamp region.
+
+    Returns (datetime | None, confidence, note). A None datetime is always
+    paired with a note explaining why — the decoder never guesses.
+    """
+    x0, y0, x1, y1 = region
+    with Image.open(png_path).convert("RGB") as img:
+        crop = img.crop(region)
+        w, h = crop.size
+        mask = [min(px) > STAMP_INK_THRESHOLD for px in crop.getdata()]
+    boxes = segment_glyphs(mask, w, h)
+    if len(boxes) != STAMP_GLYPHS_EXPECTED:
+        return None, 0.0, f"{len(boxes)} glyph runs (expected {STAMP_GLYPHS_EXPECTED})"
+
+    digits = [str(d) for d in range(10)]
+    chars = []
+    confidences = []
+    for slot, (gx0, gy0, gx1, gy1) in enumerate(boxes):
+        kind = STAMP_VISIBLE_PATTERN[slot]
+        sub = [mask[(gy0 + y) * w + (gx0 + x)]
+               for y in range(gy1 - gy0 + 1) for x in range(gx1 - gx0 + 1)]
+        glyph = normalize_glyph(sub, gx1 - gx0 + 1, gy1 - gy0 + 1)
+        candidates = digits if kind == "digit" else [{"minus": "-", "colon": ":"}[kind]]
+        best_ch, best_score = None, 0.0
+        for ch in candidates:
+            score = iou(glyph, templates[ch])
+            if score > best_score:
+                best_ch, best_score = ch, score
+        if kind != "digit":
+            if best_score < GLYPH_MATCH_MIN:
+                return None, best_score, f"separator at slot {slot} unreadable"
+            chars.append(best_ch)
+        else:
+            if best_score < GLYPH_MATCH_MIN:
+                return None, best_score, f"digit at slot {slot} unreadable"
+            chars.append(best_ch)
+            confidences.append(best_score)
+
+    # Rebuild the full timestamp: visible slots 0-9 → "YYYY-MM-DD", 10-17 → "HH:MM:SS"
+    text = "".join(chars[:10]) + " " + "".join(chars[10:])
+    try:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S"), \
+            (sum(confidences) / len(confidences) if confidences else 0.0), "ok"
+    except ValueError:
+        return None, 0.0, f"implausible date '{text}'"
+
+
+def extract_sample_frames(path, duration, num_samples):
+    """(tmpdir, [(t, png_path | None)]) with full-res frames at evenly-spaced times.
+
+    The caller must shutil.rmtree(tmpdir) when done with the files.
+    """
+    tmpdir = tempfile.mkdtemp(prefix="stamp_")
+    frames = []
+    for i in range(num_samples):
+        t = duration * (0.05 + 0.90 * i / max(num_samples - 1, 1))
+        out_path = os.path.join(tmpdir, f"s{i:02d}.png")
+        cmd = [
+            FFMPEG, "-v", "quiet",
+            "-ss", f"{t:.2f}",
+            "-i", path,
+            "-vframes", "1",
+            "-f", "image2",
+            out_path,
+        ]
+        try:
+            subprocess.run(cmd, timeout=30, capture_output=True)
+        except subprocess.TimeoutExpired:
+            pass
+        ok = os.path.exists(out_path) and os.path.getsize(out_path) > 0
+        frames.append((t, out_path if ok else None))
+    return tmpdir, frames
+
+
+def analyze_stamps(path, duration, num_samples, templates=None):
+    """(presence, decoded) for evenly-spaced full-res samples.
+
+    presence: [(t, white-fraction | None)]
+    decoded:  [(t, datetime | None, note)] — empty list when templates is None
     """
     info = run_ffprobe(path, "-show_streams")
     width = height = 0
@@ -191,34 +395,48 @@ def sample_stamp_presence(path, duration, num_samples):
             height = int(stream.get("height", 0))
             break
     if width <= 0 or height <= 0:
-        return None
+        return [], []
     region = stamp_region(width, height)
 
-    fractions = []
-    tmpdir = tempfile.mkdtemp(prefix="stamp_")
+    tmpdir, frames = extract_sample_frames(path, duration, num_samples)
     try:
-        for i in range(num_samples):
-            t = duration * (0.05 + 0.90 * i / max(num_samples - 1, 1))
-            out_path = os.path.join(tmpdir, f"s{i:02d}.png")
-            cmd = [
-                FFMPEG, "-v", "quiet",
-                "-ss", f"{t:.2f}",
-                "-i", path,
-                "-vframes", "1",
-                "-f", "image2",
-                out_path,
-            ]
-            try:
-                subprocess.run(cmd, timeout=30, capture_output=True)
-            except subprocess.TimeoutExpired:
-                pass
-            if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
-                fractions.append((t, check_stamp_region(out_path, region)))
-            else:
-                fractions.append((t, None))   # frame extraction failed
+        presence, decoded = [], []
+        for t, png in frames:
+            if png is None:
+                presence.append((t, None))
+                if templates:
+                    decoded.append((t, None, "frame extraction failed"))
+                continue
+            presence.append((t, check_stamp_region(png, region)))
+            if templates:
+                dt, conf, note = decode_stamp(png, region, templates)
+                decoded.append((t, dt, f"conf={conf:.2f} {note}"))
+        return presence, decoded
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
-    return fractions
+
+
+def stamp_verdict_from_deltas(deltas, num_samples, tolerance):
+    """Cross-check decoded stamps against filename+PTS expectations.
+
+    deltas: [(t, seconds)] for every successfully decoded sample.
+    Verdicts: verified / clock offset / SPLICE SUSPECTED / unreadable.
+    """
+    if not deltas:
+        return ("no readable stamps", "badge-muted", None)
+    ds = [d for _, d in deltas]
+    spread = max(ds) - min(ds)
+    max_abs = max(abs(d) for d in ds)
+    median = sorted(ds)[len(ds) // 2]
+    if len(deltas) < num_samples:
+        return (f"partial decode ({len(deltas)}/{num_samples})",
+                "badge-alert", f"{median:+.1f}s")
+    if max_abs <= tolerance:
+        return ("VERIFIED", "badge-clear", f"max Δ {max_abs:.1f}s")
+    if spread <= max(tolerance, 1.0):
+        return (f"CLOCK OFFSET {median:+.0f}s", "badge-muted", f"Δ {median:+.1f}s")
+    return ("SPLICE SUSPECTED", "badge-alert",
+            f"Δ {min(ds):+.1f}s…{max(ds):+.1f}s")
 
 
 # ── HTML report ───────────────────────────────────────────────────────────
@@ -357,23 +575,28 @@ def generate_html(out_path, tl_entry, session_entry, args):
   </div>""")
 
     stamp_rows = ""
-    for name, _s, _e, readable, fractions in (tl_entry["stamps"] if tl_entry else []):
-        counts, label, badge = stamp_verdict_badge(fractions)
-        stamp_rows += (f"<tr><td>{name}</td><td><span class='status-badge {badge}'>{label}</span></td>"
-                       f"<td>{counts}</td></tr>\n")
+    for st in (tl_entry["stamps"] if tl_entry else []):
+        counts, label, badge = stamp_verdict_badge(st["presence"])
+        delta_cell = "—"
+        if st["deltas"] is not None:
+            label, badge = st["verdict"], st["badge"]
+            delta_cell = st["detail"] or "—"
+        stamp_rows += (f"<tr><td>{st['name']}</td>"
+                       f"<td><span class='status-badge {badge}'>{label}</span></td>"
+                       f"<td>{counts}</td><td>{delta_cell}</td></tr>\n")
     stamp_section = ""
     if stamp_rows:
         stamp_section = f"""
   <div class="mode-block">
     <div class="mode-title">🕒 Timestamp watermark integrity (sampled frames)</div>
     <table>
-      <tr><th>Recording</th><th>Verdict</th><th>Samples with stamp</th></tr>
+      <tr><th>Recording</th><th>Verdict</th><th>Samples with stamp</th><th>Decoded vs expected</th></tr>
       {stamp_rows}
     </table>
   </div>"""
 
-    total_gaps = (tl_entry["gaps"] and len(tl_entry["gaps"]) or 0) + \
-        (session_entry["gaps"] and len(session_entry["gaps"]) or 0)
+    total_gaps = (len(tl_entry["gaps"]) if tl_entry else 0) + \
+        (len(session_entry["gaps"]) if session_entry else 0)
     longest = 0.0
     for entry in (tl_entry, session_entry):
         if entry:
@@ -413,6 +636,15 @@ def main():
                         help=f"Frames sampled per file for the stamp check (default {STAMP_SAMPLES})")
     parser.add_argument("--no-stamp", action="store_true",
                         help="Skip the watermark presence check")
+    parser.add_argument("--decode", action="store_true",
+                        help="Decode the burned-in wall clock and cross-check it "
+                             "against filename+PTS expectations (needs stamp_templates)")
+    parser.add_argument("--decode-samples", type=int, default=DECODE_SAMPLES,
+                        help=f"Frames sampled per file in --decode mode (default {DECODE_SAMPLES})")
+    parser.add_argument("--stamp-tolerance", type=float, default=STAMP_TOLERANCE,
+                        help=f"Decoded-vs-expected seconds that still verify (default {STAMP_TOLERANCE})")
+    parser.add_argument("--templates", default="templates",
+                        help="Directory for stamp_templates glyph output")
     parser.add_argument("--output", default="coverage_report.html",
                         help="Report path (default coverage_report.html)")
     args = parser.parse_args()
@@ -441,6 +673,7 @@ def main():
     tl_entry = None
     if tl_files:
         intervals, stamps, files_meta = [], [], []
+        decode_warned = [False]
         print(f"\n🎬 {len(tl_files)} timelapse recording(s)")
         for p in tl_files:
             if not os.path.isfile(p):
@@ -461,11 +694,39 @@ def main():
             print(f"  📄 {name}: {fmt_dt(start)} → {fmt_dt(end)} ({fmt_dur((end - start).total_seconds())})")
 
             if stamp_capable:
-                fractions = sample_stamp_presence(p, (end - start).total_seconds(),
-                                                  max(args.stamp_samples, 2))
-                counts, label, _badge = stamp_verdict_badge(fractions)
-                print(f"      stamp: {label} ({counts})")
-                stamps.append((name, start, end, True, fractions))
+                duration_s = (end - start).total_seconds()
+                templates = None
+                if args.decode:
+                    width, _ = probe_video_size(p)
+                    templates = get_templates_for_width(args.templates, width)
+                    if templates is None and not decode_warned[0]:
+                        decode_warned[0] = True
+                        print("  ⚠️  glyph templates unavailable — run "
+                              "'swiftc stamp_templates.swift -o stamp_templates' "
+                              "once; falling back to presence-only checks")
+                n_samples = max(args.decode_samples if templates else args.stamp_samples, 2)
+                presence, decoded = analyze_stamps(p, duration_s, n_samples, templates)
+                counts, label, _badge = stamp_verdict_badge(presence)
+                if templates:
+                    deltas = [(t, (dt - (start + timedelta(seconds=t))).total_seconds())
+                              for t, dt, _ in decoded if dt is not None]
+                    vlabel, vbadge, vdetail = stamp_verdict_from_deltas(
+                        deltas, len(decoded), args.stamp_tolerance)
+                    firsts = [dt for _, dt, _ in decoded if dt is not None]
+                    first_dt = min(firsts, default=None)
+                    last_dt = max(firsts, default=None)
+                    detail = f" ({vdetail})" if vdetail else ""
+                    print(f"      stamp: {vlabel}{detail} · {counts} presence samples")
+                    stamps.append({"name": name, "start": start, "end": end,
+                                   "presence": presence, "deltas": deltas,
+                                   "verdict": vlabel, "badge": vbadge,
+                                   "detail": vdetail, "first": first_dt, "last": last_dt})
+                else:
+                    print(f"      stamp: {label} ({counts})")
+                    stamps.append({"name": name, "start": start, "end": end,
+                                   "presence": presence, "deltas": None,
+                                   "verdict": None, "badge": None,
+                                   "detail": None, "first": None, "last": None})
 
         merged = merge_intervals(intervals)
         gaps, micro = gaps_between(merged, args.gap_threshold)
@@ -486,6 +747,21 @@ def main():
                 print(f"  🟠 {len(micro)} routine relaunch hole(s) below threshold")
         else:
             print("  ⚠️  no readable intervals — nothing to map")
+
+        # Boundary cross-check: consecutive files' decoded stamps vs filename gaps.
+        # Filenames can lie (renames, replacements); burned-in pixels cannot.
+        if args.decode and len(stamps) >= 2:
+            for a, b in zip(stamps, stamps[1:]):
+                if a["last"] and b["first"] and a["end"] and b["start"]:
+                    stamp_gap = (b["first"] - a["last"]).total_seconds()
+                    file_gap = (b["start"] - a["end"]).total_seconds()
+                    diff = abs(stamp_gap - file_gap)
+                    pair = f"{a['name']} → {b['name']}"
+                    if diff <= max(2 * args.stamp_tolerance, 5.0):
+                        print(f"  🔒 boundary {pair}: verified (Δ {diff:.1f}s)")
+                    else:
+                        print(f"  🚨 boundary conflict {pair}: stamps imply "
+                              f"{fmt_dur(stamp_gap)}, filenames imply {fmt_dur(file_gap)}")
 
     session_entry = None
     if session_dirs:

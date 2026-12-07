@@ -23,6 +23,7 @@ run "build timelapse" swiftc timelapse.swift -o timelapse \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Info.plist
 run "typecheck timelapse_security" swiftc -typecheck timelapse_security.swift
 run "typecheck clock" swiftc -typecheck clock.swift
+run "build stamp_templates" swiftc stamp_templates.swift -o stamp_templates
 
 # iPad app: real simulator build (no signing needed).
 # The command-line-tools xcodebuild stub exists on PATH but exits non-zero,
