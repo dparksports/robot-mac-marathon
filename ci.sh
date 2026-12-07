@@ -24,6 +24,20 @@ run "build timelapse" swiftc timelapse.swift -o timelapse \
 run "typecheck timelapse_security" swiftc -typecheck timelapse_security.swift
 run "typecheck clock" swiftc -typecheck clock.swift
 
+# iPad app: real simulator build (no signing needed)
+if command -v xcodebuild >/dev/null 2>&1; then
+  run "build ipad app" xcodebuild \
+    -project SecurityRobotiPad/SecurityRobotiPad.xcodeproj \
+    -scheme SecurityRobotiPad \
+    -configuration Debug \
+    -destination 'generic/platform=iOS Simulator' \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    -derivedDataPath SecurityRobotiPad/build/DerivedData \
+    -quiet
+else
+  echo "=== build ipad app ... SKIP (no xcodebuild)"
+fi
+
 # Info.plist
 run "lint Info.plist" plutil -lint Info.plist
 

@@ -36,3 +36,10 @@ bin/
 # Python
 __pycache__/
 *.pyc
+
+# Xcode
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
