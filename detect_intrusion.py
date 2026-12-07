@@ -251,10 +251,13 @@ def extract_thumbnail(video_path, output_path, timestamp=None):
 
 def analyze_audio_levels(audio_path):
     """Analyze an audio file for volume spikes using ffmpeg silence detection."""
-    # silencedetect reports at info log level; -v quiet would suppress its output
+    # silencedetect reports at info log level; -v quiet would suppress its output.
+    # -vn skips video decoding — this also runs on timelapse .mov files, where
+    # the video track would dominate the scan time otherwise.
     cmd = [
         FFMPEG, "-v", "info",
         "-i", audio_path,
+        "-vn",
         "-af", f"silencedetect=noise={AUDIO_EVENT_DB}dB:d=2",
         "-f", "null", "-"
     ]
@@ -473,6 +476,7 @@ class TimelapseAnalysis:
         self.max_score = 0.0
         self.sampling_note = ""
         self.flagged_segments = []  # dicts: start, end, score, thumbnail_path
+        self.sound_events = []      # dicts: start, end (offsets) + wall_start, wall_end
 
 
 def compute_background_scores(frames):
@@ -520,17 +524,29 @@ def find_persistent_segments(times, scores, threshold):
     return segments
 
 
-def analyze_timelapse(path, thumbnails_dir, interval=TL_FRAME_INTERVAL):
+def analyze_timelapse(path, thumbnails_dir, interval=TL_FRAME_INTERVAL, analyze_audio=True):
     """
     Background-subtraction analysis of a continuous timelapse recording.
     Frames are sampled every `interval` seconds; sustained deviations from the
-    empty-scene background are flagged as presence events.
+    empty-scene background are flagged as presence events. The recording's own
+    audio track is scanned for loud periods (sound events) unless
+    analyze_audio is False.
     """
     tl = TimelapseAnalysis(path)
     info = run_ffprobe(path, "-show_format")
     tl.duration = float(info.get("format", {}).get("duration", 0))
     if tl.duration <= 0:
         return tl
+
+    # Sound events: loud periods in the recording's own audio track.
+    # Wall-clock times come from the filename start; offsets only if unknown.
+    if analyze_audio:
+        for s, e in find_loud_periods(path):
+            event = {"start": s, "end": e, "wall_start": None, "wall_end": None}
+            if tl.start_time:
+                event["wall_start"] = tl.start_time + timedelta(seconds=s)
+                event["wall_end"] = tl.start_time + timedelta(seconds=e)
+            tl.sound_events.append(event)
 
     count = int(tl.duration // interval)
     if count < 2:
@@ -638,12 +654,13 @@ def build_timelapse_html(timelapses, output_path):
     for tl in timelapses:
         dur_str = f"{tl.duration / 3600:.1f} h" if tl.duration >= 3600 else f"{tl.duration / 60:.1f} min"
         note = f" · {tl.sampling_note}" if tl.sampling_note else ""
+        sound_note = f" · 🔊 {len(tl.sound_events)} sound events" if tl.sound_events else ""
         badge = (f'<span class="status-badge badge-alert">⚠️ {len(tl.flagged_segments)} EVENTS</span>'
                  if tl.flagged_segments else '<span class="status-badge badge-clear">✅ CLEAR</span>')
         html += f"""
   <div style="margin:16px 0;">
     <div style="font-size:0.85rem; font-weight:600; margin-bottom:8px; color:var(--text-secondary);">
-      {tl.filename} &nbsp;·&nbsp; {dur_str} &nbsp;·&nbsp; {tl.frames_sampled} frames sampled{note}
+      {tl.filename} &nbsp;·&nbsp; {dur_str} &nbsp;·&nbsp; {tl.frames_sampled} frames sampled{note}{sound_note}
       {badge}
     </div>
     <div class="chart-container">
@@ -694,6 +711,23 @@ def build_timelapse_html(timelapses, output_path):
         </div>
       </div>
 """
+            html += "    </div>\n"
+
+        # Sound events from the recording's own audio track
+        if tl.sound_events:
+            html += ('    <div style="margin-top:10px; font-size:0.78rem; color:var(--text-secondary);">'
+                     f'🔊 Sound events ({len(tl.sound_events)}):</div>\n'
+                     '    <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">\n')
+            for ev in tl.sound_events[:30]:
+                if ev["wall_start"]:
+                    label = (f"🔊 {ev['wall_start'].strftime('%H:%M:%S')}–"
+                             f"{ev['wall_end'].strftime('%H:%M:%S')} ({ev['end'] - ev['start']:.0f}s)")
+                else:
+                    label = f"🔊 t={ev['start']:.0f}s–{ev['end']:.0f}s"
+                html += f'      <span class="tag tag-audio">{label}</span>\n'
+            if len(tl.sound_events) > 30:
+                extra = len(tl.sound_events) - 30
+                html += f'      <span class="tag tag-size">… {extra} more</span>\n'
             html += "    </div>\n"
     return html
 
@@ -1552,6 +1586,8 @@ def main():
                              f"(default: {CLUSTER_WINDOW})")
     parser.add_argument("--no-motion", action="store_true",
                         help="Skip frame-based motion detection (fast mode)")
+    parser.add_argument("--no-audio", action="store_true",
+                        help="Skip sound-event scan of timelapse audio tracks")
     parser.add_argument("--output", default="intrusion_report.html",
                         help="Output HTML report path")
     args = parser.parse_args()
@@ -1618,7 +1654,8 @@ def main():
     timelapses = []
     for tl_path in timelapse_files:
         print(f"\n🎬 Timelapse: {tl_path}")
-        tl = analyze_timelapse(tl_path, thumbnails_dir, interval=args.tl_interval)
+        tl = analyze_timelapse(tl_path, thumbnails_dir, interval=args.tl_interval,
+                               analyze_audio=not args.no_audio)
         timelapses.append(tl)
         if tl.flagged_segments:
             print(f"  🚨 {len(tl.flagged_segments)} presence event(s):")
@@ -1628,6 +1665,17 @@ def main():
         else:
             print(f"  ✅ No sustained deviations from the background "
                   f"(max {tl.max_score:.1f}%, {tl.frames_sampled} frames sampled)")
+        if tl.sound_events:
+            print(f"  🔊 {len(tl.sound_events)} sound event(s):")
+            for ev in tl.sound_events[:15]:
+                if ev["wall_start"]:
+                    s = ev["wall_start"].strftime("%H:%M:%S")
+                    e = ev["wall_end"].strftime("%H:%M:%S")
+                else:
+                    s, e = f"t={ev['start']:.0f}s", f"t={ev['end']:.0f}s"
+                print(f"     → {s}–{e} ({ev['end'] - ev['start']:.0f}s)")
+            if len(tl.sound_events) > 15:
+                print(f"     … and {len(tl.sound_events) - 15} more (see report)")
 
     # Generate report
     print(f"\n📊 Generating report...")

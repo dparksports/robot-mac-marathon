@@ -24,8 +24,10 @@ run "build timelapse" swiftc timelapse.swift -o timelapse \
 run "typecheck timelapse_security" swiftc -typecheck timelapse_security.swift
 run "typecheck clock" swiftc -typecheck clock.swift
 
-# iPad app: real simulator build (no signing needed)
-if command -v xcodebuild >/dev/null 2>&1; then
+# iPad app: real simulator build (no signing needed).
+# The command-line-tools xcodebuild stub exists on PATH but exits non-zero,
+# so probe that it actually runs before attempting the build.
+if command -v xcodebuild >/dev/null 2>&1 && xcodebuild -version >/dev/null 2>&1; then
   run "build ipad app" xcodebuild \
     -project SecurityRobotiPad/SecurityRobotiPad.xcodeproj \
     -scheme SecurityRobotiPad \

@@ -22,6 +22,7 @@ security_*/
 recovery_log*.txt
 intrusion_report.html
 intrusion_thumbnails/
+coverage_report.html
 *.m4a
 *.mov
 *.json

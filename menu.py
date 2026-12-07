@@ -73,6 +73,21 @@ FEATURES = [
     # ── Analyze ───────────────────────────────────────────────────────────
     {
         "category": "Analyze",
+        "title": "Detect events — one command (both modes)",
+        "desc": ("Runs everything after a recording session: sets up FFmpeg and "
+                 "the Python env if needed, then produces the intrusion report "
+                 "(movement/presence/sound events) and the coverage/watermark "
+                 "report in one go."),
+        "cmd": ["./detect.sh"],
+        "options": [
+            {"flag": "--gaps-only", "type": "bool", "default": "n",
+             "prompt": "Only the coverage/watermark report, skip intrusion analysis [y/n]"},
+            {"flag": "--no-gaps", "type": "bool", "default": "n",
+             "prompt": "Only the intrusion report, skip coverage/watermark check [y/n]"},
+        ],
+    },
+    {
+        "category": "Analyze",
         "title": "Intrusion detection — security sessions",
         "desc": ("Scores every trigger_*.mov clip: motion & presence from "
                  "dense frame sampling, audio correlation against the "
@@ -114,6 +129,33 @@ FEATURES = [
             {"flag": "--threshold", "type": "float", "default": "15",
              "prompt": "Deviation % that flags presence"},
             {"flag": "--output", "type": "str", "default": "intrusion_report.html",
+             "prompt": "Report output path"},
+        ],
+    },
+    {
+        "category": "Analyze",
+        "title": "Recording gaps & watermark integrity",
+        "desc": ("Maps exactly which times are covered by recordings (timelapse "
+                 "video for the continuous mode, hourly audio for security "
+                 "sessions) and flags uncovered gaps — sleep, dead recorder "
+                 "loops, deleted footage. Also samples frames and verifies the "
+                 "v1.2.0 burned-in timestamp is present. Produces "
+                 "coverage_report.html."),
+        "cmd": None,
+        "tool": "detect_gaps.py",
+        "options": [
+            {"flag": "--timelapse", "type": "files",
+             "default": newest("timelapse_*.mov"),
+             "prompt": "Timelapse .mov file(s) (blank = auto-discover all)"},
+            {"flag": "--sessions", "type": "files", "default": "",
+             "prompt": "Session dirs (blank = auto-discover security_*/)"},
+            {"flag": "--gap-threshold", "type": "float", "default": "60",
+             "prompt": "Seconds of uncovered time that counts as a gap"},
+            {"flag": "--stamp-samples", "type": "int", "default": "9",
+             "prompt": "Frames sampled per file for the watermark check"},
+            {"flag": "--no-stamp", "type": "bool", "default": "n",
+             "prompt": "Skip the watermark presence check [y/n]"},
+            {"flag": "--output", "type": "str", "default": "coverage_report.html",
              "prompt": "Report output path"},
         ],
     },
@@ -184,6 +226,14 @@ FEATURES = [
     },
     {
         "category": "View",
+        "title": "Open coverage report",
+        "desc": "Opens the latest coverage_report*.html timeline in your browser.",
+        "cmd": None,
+        "open_pattern": "coverage_report*.html",
+        "options": [],
+    },
+    {
+        "category": "View",
         "title": "Open video player dashboard",
         "desc": "Opens player.html in your browser.",
         "cmd": ["open", "player.html"],
@@ -208,7 +258,7 @@ FEATURES = [
     {
         "category": "Setup",
         "title": "Create/refresh Python venv (numpy + pillow)",
-        "desc": "Creates .venv and installs the analysis dependencies used by detect_intrusion.py.",
+        "desc": "Creates .venv and installs the analysis dependencies used by the detection tools.",
         "cmd": None,
         "setup_venv": True,
         "options": [],
@@ -226,12 +276,13 @@ def feature_command(feature):
 
 
 def needs_venv(feature):
-    return bool(feature.get("tool") == "detect_intrusion.py")
+    return bool(feature.get("tool") in ("detect_intrusion.py", "detect_gaps.py"))
 
 
 def needs_ffmpeg(feature):
-    return feature.get("tool") in ("detect_intrusion.py", "recover_mov.py",
-                                   "recover_security.py", "mux_audio_video.py")
+    return feature.get("tool") in ("detect_intrusion.py", "detect_gaps.py",
+                                   "recover_mov.py", "recover_security.py",
+                                   "mux_audio_video.py")
 
 
 def prompt_option(opt):

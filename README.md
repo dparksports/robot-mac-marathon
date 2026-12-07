@@ -117,6 +117,20 @@ python3 recover_mov.py
 
 ## Intrusion Detection
 
+### One command: `./detect.sh`
+
+After any recording session, this single command sets up everything it needs (FFmpeg, the Python venv with numpy/pillow — first run only) and produces both reports:
+
+```bash
+./detect.sh                    # everything found: intrusion report + coverage report
+./detect.sh latest             # only the newest security session (or timelapse)
+./detect.sh --gaps-only        # coverage/watermark report only
+./detect.sh --no-gaps          # intrusion report only
+./detect.sh --threshold 20     # other flags pass through to detect_intrusion.py
+```
+
+For a double-clickable version, open `detect_events.command` in Finder — it runs `detect.sh` in a Terminal window and keeps it open so you can read the summary.
+
 `detect_intrusion.py` analyzes recordings from either mode and flags potential intrusions. It requires the local FFmpeg binaries (`./install_ffmpeg.sh`) and a Python virtualenv:
 
 ```bash
@@ -147,6 +161,8 @@ Each trigger clip is scored with three signals, then clustered:
 
 Frames are sampled every 30s and compared against the pixelwise **median frame** (the empty scene). Sustained deviations across consecutive samples — with single-sample flickers (auto-exposure, light changes) filtered out — are reported as presence events with timestamps and thumbnails.
 
+The recording's own audio track is also scanned for loud periods and reported as **🔊 sound events** with wall-clock times (derived from the filename start time), alongside the presence events in the CLI summary and the HTML dashboard.
+
 ### Options
 
 | Flag | Default | Description |
@@ -156,11 +172,58 @@ Frames are sampled every 30s and compared against the pixelwise **median frame**
 | `--cluster-window <sec>` | `300` | Gap below which flagged clips form one event |
 | `--timelapse <mov...>` | — | Continuous timelapse files to analyze |
 | `--tl-interval <sec>` | `30` | Sampling interval for timelapse analysis |
+| `--no-audio` | — | Skip the sound-event scan of timelapse audio tracks |
 | `--sessions <dir...>` | auto | Specific `security_*` folders |
 | `--no-motion` | — | Skip frame analysis (file-size/audio only) |
 | `--output <html>` | `intrusion_report.html` | Report path |
 
 Both modes can be combined in one report. The output is an HTML dashboard with summary cards, thumbnails for every flagged event, filterable event lists, per-session file-size timelines, and the timelapse deviation chart.
+
+## Coverage Gaps & Watermark Integrity
+
+`detect_gaps.py` answers a different question than intrusion detection: **was anything missed?**
+
+### Coverage gaps (metadata level)
+
+Every recording self-describes its coverage — the filename encodes the start time and `ffprobe` reads the true duration — so the tool can merge all recordings into a coverage map and flag every uncovered stretch:
+
+- **Timelapse recordings** are the continuous channel: their intervals *are* the expected coverage. A gap means the Mac slept, the recorder loop died, or footage was deleted.
+- **Security sessions** are sound-triggered, so camera-off periods are by design. Coverage there is measured on the hourly `audio_*.m4a` chunks instead — the always-on channel. Video gaps inside a session are never flagged.
+
+Gaps above `--gap-threshold` (default 60s) are reported; smaller holes between consecutive files are expected relaunch overhead and shown as amber "routine" markers on the timeline. Deleted footage shows up as a hole in the timeline — no in-file analysis can catch that, only this cross-file view can.
+
+### Watermark presence (pixel level)
+
+For each timelapse recording, frames are sampled and the v1.2.0 burned-in timestamp region (top-right, geometry replicated from the recorder) is checked for white stamp pixels:
+
+| Verdict | Meaning |
+|---|---|
+| `stamp ok` | Every sampled frame carries the watermark |
+| `STAMP GAPS` | Some frames lack it — frames written by a broken or modified recorder |
+| `no watermark` | Recorded before v1.2.0, or the stamp was removed |
+
+This is a presence heuristic, not a full read-back of the timestamp (a decode layer is future work) — but because the stamp is part of the encoded pixels, its presence in every frame is what makes footage independently verifiable.
+
+### Usage
+
+```bash
+.venv/bin/python detect_gaps.py                                  # auto-discover everything
+.venv/bin/python detect_gaps.py --timelapse timelapse_*.mov      # specific files
+.venv/bin/python detect_gaps.py --sessions security_* --no-stamp
+```
+
+Output: `coverage_report.html` — a visual timeline per mode (green recorded / amber relaunch holes / red gaps), a gap table with wall-clock times, and the per-file watermark verdicts.
+
+### Options
+
+| Flag | Default | Description |
+|---|---|---|
+| `--sessions <dir...>` | auto | Security session folders |
+| `--timelapse <mov...>` | auto | Timelapse recordings |
+| `--gap-threshold <sec>` | `60` | Uncovered seconds that count as a gap |
+| `--stamp-samples <n>` | `9` | Frames sampled per file for the watermark check |
+| `--no-stamp` | — | Skip the watermark presence check |
+| `--output <html>` | `coverage_report.html` | Report path |
 
 ## Security Mode (Extended Battery)
 
