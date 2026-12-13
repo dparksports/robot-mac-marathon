@@ -378,6 +378,8 @@ A low-power security recording mode designed to run for **5–7+ days** on a Mac
 
 > **Tip:** In a quiet environment (few video triggers), expect ~6 days of battery while recording continuous audio 24/7. In a noisy environment, battery life decreases proportionally to camera recording time.
 
-## License
+---
 
-This project is licensed under the Apache 2.0 License. See the [LICENSE](LICENSE) file for details.
+Copyright © 2026 Dan Park.
+Released under the [Apache License 2.0](LICENSE).
+Made with ❤️ in California.
