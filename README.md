@@ -12,16 +12,16 @@ Prebuilt Apple Silicon artifacts are available on the [releases page](https://gi
 
 **v1.5.0 — Mac GUI app (SecurityRobotMac)**
 
-- [`robot-mac-gui-v1.6.0-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.6.0/robot-mac-gui-v1.6.0-macos-arm64.zip) — `SecurityRobotMac.app` (SwiftUI: person/motion/sound monitoring with battery-first no-preview design, event-triggered recording, signed-chain tamper protection, PIN-gated alarm notifications)
-- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.6.0/SHA256SUMS.txt) — SHA-256 checksum for the zip
+- [`robot-mac-gui-v1.7.0-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.7.0/robot-mac-gui-v1.7.0-macos-arm64.zip) — `SecurityRobotMac.app` (SwiftUI: person/motion/sound monitoring with battery-first no-preview design, event-triggered recording, signed-chain tamper protection, PIN-gated alarm notifications)
+- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.7.0/SHA256SUMS.txt) — SHA-256 checksum for the zip
 
-Older releases: v1.5.0 (Mac GUI app, v1), v1.4.0 (one-command detection suite), v1.3.0 (iPad recorder), v1.2.0 (timestamp watermark), v1.1.0 (sleep-stall watchdog).
+Older releases: v1.6.1 (first-arm crash fix), v1.6.0 (battery mode), v1.5.0 (Mac GUI app v1), v1.4.0 (one-command detection suite), v1.3.0 (iPad recorder), v1.2.0 (timestamp watermark), v1.1.0 (sleep-stall watchdog).
 
 Install (the build is ad-hoc signed and unsigned — Gatekeeper rejects quarantined unsigned apps with a misleading "damaged/incomplete" error, so strip the quarantine flag once):
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt          # verify the download
-unzip robot-mac-gui-v1.6.0-macos-arm64.zip
+unzip robot-mac-gui-v1.7.0-macos-arm64.zip
 xattr -cr SecurityRobotMac.app           # remove quarantine (or double-click
 open SecurityRobotMac.app                #   "Install Security Robot.command")
 ```
@@ -302,7 +302,11 @@ per armed period: `rec-*.mov` segments, `.mov.sig.json` sidecars, signed
 
 ### Arming
 
-Same flow as the iPad app: **ARM** → 5 s countdown (cancel from the toolbar) → armed. While armed the app records per the selected mode, prevents idle **system** sleep, and gates its own networking. **DISARM** requires the passcode (default **1234**, change it in Settings → Security). While disarmed the capture session is fully stopped — camera and mic draw nothing.
+Same flow as the iPad app: **ARM** → 5 s countdown (cancel from the toolbar) → armed. While armed the app records per the selected mode, prevents idle **system** sleep, and gates its own networking. **DISARM** requires the passcode (default **1234**). While disarmed the capture session is fully stopped — camera and mic draw nothing.
+
+### Camera passcode
+
+The passcode guards disarm and alarm cancellation, and it's **checked locally — nothing leaves the Mac**. Hardening: it's stored only as a salted PBKDF2 hash (never readable digits), changing it requires confirming the current one, every passcode field explains what it's for, entry auto-submits at 4 digits, and an amber warning shows on the Status dashboard while the factory default is still in use.
 
 ### Battery: 24 hours vs 7 days
 

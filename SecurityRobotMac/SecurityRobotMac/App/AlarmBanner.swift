@@ -14,12 +14,12 @@ struct AlarmBanner: View {
             banner(title: "\(kindLabel) detected — alarm in \(alarm.countdownRemaining)s",
                    tint: .orange,
                    icon: "exclamationmark.triangle.fill",
-                   caption: "Enter the passcode to cancel. Otherwise a notification with a photo is sent.")
+                   caption: "Enter your camera passcode to cancel. Otherwise a notification with a photo is sent. Checked locally.")
         case .sent:
             banner(title: "ALARM SENT — \(kindLabel) at \(sentTime)",
                    tint: .red,
                    icon: "bell.badge.fill",
-                   caption: "Repeat alarms are cooling down. Enter the passcode to stop them.")
+                   caption: "Repeat alarms are cooling down. Enter your camera passcode to stop them. Checked locally.")
         }
     }
 
@@ -44,10 +44,13 @@ struct AlarmBanner: View {
                 Spacer()
             }
             HStack(spacing: 8) {
-                SecureField("Passcode", text: pinEntry.binding)
+                SecureField("Camera passcode", text: pinEntry.binding)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 140)
                     .onSubmit(submit)
+                    .onChange(of: pinEntry.value) { _, newValue in
+                        if newValue.count == 4 { submit() } // auto-submit at 4 digits
+                    }
                 Button("Cancel alarm") { submit() }
                     .disabled(pinEntry.value.count < 4)
                 if alarm.passcodeError {
@@ -69,9 +72,8 @@ struct AlarmBanner: View {
     }
 
     private func submit() {
-        if alarm.submitPasscode(pinEntry.value) {
-            pinEntry.value = ""
-        }
+        alarm.submitPasscode(pinEntry.value)
+        pinEntry.value = "" // start fresh on failure too — the error explains what happened
     }
 
     static func score(_ payload: AlarmPayload) -> String {

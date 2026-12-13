@@ -95,6 +95,18 @@ struct StatusView: View {
                     }
                 }
 
+                if arming.passcodeIsDefault {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .foregroundStyle(.orange)
+                        Text("Default passcode (1234) in use — anyone could disarm the camera. Set your own in Settings → Security (needs the current passcode to change).")
+                            .font(.caption)
+                        Spacer()
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.12)))
+                }
+
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                     GridRow {
                         Text("Recording").foregroundStyle(.secondary)
@@ -205,12 +217,19 @@ struct PasscodeSheet: View {
         VStack(spacing: 16) {
             Text("Enter passcode to disarm")
                 .font(.headline)
-            SecureField("Passcode", text: $entry)
+            Text("Your camera passcode is checked on this Mac — it never leaves the device.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            SecureField("Camera passcode", text: $entry)
                 .textFieldStyle(.roundedBorder)
                 .focused($fieldFocused)
                 .onSubmit(submit)
+                .onChange(of: entry) { _, newValue in
+                    if newValue.count == 4 { submit() } // auto-submit at 4 digits
+                }
             if arming.passcodeError {
-                Text("Wrong passcode")
+                Text("Wrong passcode — try again")
                     .font(.callout)
                     .foregroundStyle(.red)
             }
@@ -232,9 +251,7 @@ struct PasscodeSheet: View {
 
     private func submit() {
         arming.submitPasscode(entry)
-        if arming.state != .awaitingPasscode {
-            entry = ""
-        }
+        entry = "" // start fresh on failure too — the error explains what happened
     }
 }
 

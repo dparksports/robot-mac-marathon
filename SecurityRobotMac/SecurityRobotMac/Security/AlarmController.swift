@@ -232,7 +232,7 @@ final class AlarmController: ObservableObject {
             lock.unlock()
             return false
         }
-        if entry == ArmingController.shared.passcode {
+        if ArmingController.shared.verifyPasscode(entry) {
             state.passcodeError = false
             cancelAlarmLocked()
             let mirrored = state
