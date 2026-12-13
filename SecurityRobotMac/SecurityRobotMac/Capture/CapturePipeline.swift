@@ -38,7 +38,6 @@ final class CapturePipeline: NSObject, ObservableObject {
     @Published private(set) var motionPercent: Double = 0
     @Published private(set) var personBoxes: [CGRect] = []
     @Published private(set) var soundDB: Double = Double(SoundMeter.silence)
-    @Published private(set) var videoDimensions = CGSize(width: 0, height: 0)
     @Published private(set) var armed = false
 
     let session = AVCaptureSession()
@@ -88,10 +87,13 @@ final class CapturePipeline: NSObject, ObservableObject {
     private let triggerLock = NSLock()
     private var pendingSoundTrigger = false
 
-    // Permission handshake (both requests must resolve before configuring)
+    // Permission handshake (both requests must resolve before arming can start the session)
     private var pendingPermissions = 2
     private var cameraPermissionGranted = false
     private var micPermissionGranted = false
+    /// The session is built lazily on the first arm — while disarmed the
+    /// camera and mic stay completely off (battery: no sensor or encoder draw).
+    private var sessionConfigured = false
 
     // Watchdog state
     private var watchdog: DispatchSourceTimer?
@@ -150,12 +152,10 @@ final class CapturePipeline: NSObject, ObservableObject {
     }
 
     private func resolvePermissions() {
-        sessionQueue.async { [weak self] in
+        // No session work here — the camera stays off until armed (battery).
+        DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.pendingPermissions -= 1
-            guard self.pendingPermissions <= 0 else { return }
-            self.buildSession(hasCameraPermission: self.cameraPermissionGranted,
-                              hasMicPermission: self.micPermissionGranted)
+            self.permissionGranted = self.cameraPermissionGranted
         }
     }
 
@@ -201,6 +201,7 @@ final class CapturePipeline: NSObject, ObservableObject {
 
         session.commitConfiguration()
         session.startRunning()
+        sessionConfigured = true
 
         DispatchQueue.main.async {
             self.cameraAvailable = self.videoDeviceInput != nil
@@ -251,11 +252,19 @@ final class CapturePipeline: NSObject, ObservableObject {
         manifest = newManifest
         newManifest.appendHeader(mode: mode)
 
+        setTargetFPS(Int32(RecordingStore.shared.armedFPS))
+
         sessionQueue.async { [weak self] in
-            self?.activeFPS = 5
-            self?.applyFrameDuration(5)
+            guard let self else { return }
+            if self.sessionConfigured {
+                self.session.startRunning()
+                self.applyFrameDuration(self.activeFPS)
+                Logger.capture.info("Capture session resumed (\(self.activeFPS) fps)")
+            } else {
+                self.buildSession(hasCameraPermission: self.cameraPermissionGranted,
+                                  hasMicPermission: self.micPermissionGranted)
+            }
         }
-        setTargetFPS(5)
 
         videoQueue.async { [weak self] in
             guard let self else { return }
@@ -271,13 +280,24 @@ final class CapturePipeline: NSObject, ObservableObject {
         isRecording = false
         currentSegmentName = "—"
         personBoxes = []
-        setTargetFPS(15)
+
         videoQueue.async { [weak self] in
             guard let self else { return }
             self.continuousWanted = false
             self.clipOpen = false
             self.clipDeadline = nil
             self.finishCurrentSegment(closingSession: true)
+        }
+
+        // Battery: while disarmed the camera and mic are completely off.
+        // The configured session is kept around for a fast re-arm.
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.session.stopRunning()
+            DispatchQueue.main.async {
+                self.cameraAvailable = false
+            }
+            Logger.capture.info("Capture session stopped (disarmed — camera + mic off)")
         }
     }
 
@@ -489,7 +509,7 @@ final class CapturePipeline: NSObject, ObservableObject {
     }
 
     private func checkForStall() {
-        guard cameraAvailable else { return }
+        guard armed, cameraAvailable else { return }
         let idle = Date().timeIntervalSince(lastBufferDate)
         guard idle > 12 else { return }
         Logger.capture.error("Stall detected: \(Int(idle))s without frames — restarting session")
@@ -523,15 +543,6 @@ extension CapturePipeline: AVCaptureVideoDataOutputSampleBufferDelegate,
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-
-        // Report video dimensions once (used by the person-box overlay).
-        if videoDimensions.width == 0,
-           let desc = CMSampleBufferGetFormatDescription(sampleBuffer) {
-            let dims = CMVideoFormatDescriptionGetDimensions(desc)
-            DispatchQueue.main.async {
-                self.videoDimensions = CGSize(width: CGFloat(dims.width), height: CGFloat(dims.height))
-            }
-        }
 
         let now = Date()
 

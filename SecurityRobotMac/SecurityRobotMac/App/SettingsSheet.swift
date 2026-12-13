@@ -143,6 +143,15 @@ struct SettingsSheet: View {
                 Text("10 GB").tag(Int64(10_000_000_000))
             }
 
+            Picker("Capture fps while armed", selection: Binding(
+                get: { RecordingStore.shared.armedFPS },
+                set: { RecordingStore.shared.armedFPS = $0 }
+            )) {
+                Text("1 fps — best battery").tag(1)
+                Text("2 fps — default").tag(2)
+                Text("5 fps — smoothest events").tag(5)
+            }
+
             HStack {
                 Text("Storage used")
                 Spacer()
@@ -241,11 +250,11 @@ struct SettingsSheet: View {
             HStack(alignment: .top) {
                 Text("Armed profile")
                 Spacer()
-                Text("5 fps capture, clips/segments recorded, sleep prevented, this app's networking gated.")
+                Text("Camera + mic capture while armed, clips/segments recorded, idle system sleep prevented, this app's networking gated. No live preview — the display may sleep and recording continues.")
                     .multilineTextAlignment(.trailing)
                     .foregroundStyle(.secondary)
             }
-            Text("Recordings are stored in Application Support → SecurityRobotMac → Recordings.")
+            Text("While disarmed the camera and mic are completely off. Recordings are stored in Application Support → SecurityRobotMac → Recordings.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

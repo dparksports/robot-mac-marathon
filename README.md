@@ -12,16 +12,16 @@ Prebuilt Apple Silicon artifacts are available on the [releases page](https://gi
 
 **v1.5.0 — Mac GUI app (SecurityRobotMac)**
 
-- [`robot-mac-gui-v1.5.0-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.5.0/robot-mac-gui-v1.5.0-macos-arm64.zip) — `SecurityRobotMac.app` (SwiftUI: live person/motion/sound monitoring, event-triggered recording, signed-chain tamper protection, PIN-gated alarm notifications)
-- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.5.0/SHA256SUMS.txt) — SHA-256 checksum for the zip
+- [`robot-mac-gui-v1.6.0-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.6.0/robot-mac-gui-v1.6.0-macos-arm64.zip) — `SecurityRobotMac.app` (SwiftUI: person/motion/sound monitoring with battery-first no-preview design, event-triggered recording, signed-chain tamper protection, PIN-gated alarm notifications)
+- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.6.0/SHA256SUMS.txt) — SHA-256 checksum for the zip
 
-Older releases: v1.4.0 (one-command detection suite), v1.3.0 (iPad recorder), v1.2.0 (timestamp watermark), v1.1.0 (sleep-stall watchdog).
+Older releases: v1.5.0 (Mac GUI app, v1), v1.4.0 (one-command detection suite), v1.3.0 (iPad recorder), v1.2.0 (timestamp watermark), v1.1.0 (sleep-stall watchdog).
 
 Install (the build is ad-hoc signed and unsigned — Gatekeeper rejects quarantined unsigned apps with a misleading "damaged/incomplete" error, so strip the quarantine flag once):
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt          # verify the download
-unzip robot-mac-gui-v1.5.0-macos-arm64.zip
+unzip robot-mac-gui-v1.6.0-macos-arm64.zip
 xattr -cr SecurityRobotMac.app           # remove quarantine (or double-click
 open SecurityRobotMac.app                #   "Install Security Robot.command")
 ```
@@ -264,11 +264,11 @@ Output: `coverage_report.html` — a visual timeline per mode (green recorded / 
 
 ## Mac GUI App (SecurityRobotMac)
 
-A native SwiftUI macOS app that turns the recorder into a live monitor: camera preview with **person boxes, motion %, and a sound meter** updating in real time, an **event feed**, a **session browser with playback**, and **tamper-evident recording**.
+A native SwiftUI macOS app that turns the recorder into a battery-first security monitor: **person/motion/sound detection**, an **event feed**, a **session browser with playback**, a **PIN-gated alarm**, and **tamper-evident recording** — with **no live preview** (the display is the biggest battery draw, and the capture pipeline doesn't need it).
 
 ### Features
 
-- **Live view** — camera preview with Vision-based person-detection rectangles drawn over the video, motion percentage, and a sound-level meter with the trigger threshold marked.
+- **Status dashboard** — arm state, recording status, detection numbers (motion %, person count, sound dB) as cheap text updates, and the event feed. No camera preview by design: detections keep running with the display asleep, and while disarmed the **camera and mic are completely off** (zero sensor draw).
 - **Detection events** — person (Vision framework, ~1 Hz), motion (strided luma diff), and sound (RMS dBFS) each trigger events with thumbnails, persisted per session as `events.jsonl`. In *Event clips* mode a trigger also starts (or extends) a 60 s HEVC clip; *Continuous* mode rotates segments like the iPad app; *Monitor only* records nothing.
 - **Alarm with PIN gate** — home-alarm semantics, on by default: while armed, any trigger starts a grace countdown (10/30/60 s, configurable) with a passcode banner across the app. Enter the passcode to cancel; otherwise a **macOS notification with a photo of the moment** is sent (shown even on the lock screen or another display), repeating on a 60 s cooldown until you disarm or enter the PIN. Same passcode as disarm (default 1234).
 - **Recordings browser** — every retained session with its segments, event thumbnails, and a player. Clicking an event seeks the player to that moment (events store the segment + offset).
@@ -302,7 +302,24 @@ per armed period: `rec-*.mov` segments, `.mov.sig.json` sidecars, signed
 
 ### Arming
 
-Same flow as the iPad app: **ARM** → 5 s countdown (click anywhere to cancel) → armed. While armed the app records per the selected mode, prevents system/display sleep, and gates its own networking. **DISARM** requires the passcode (default **1234**, change it in Settings → Security).
+Same flow as the iPad app: **ARM** → 5 s countdown (cancel from the toolbar) → armed. While armed the app records per the selected mode, prevents idle **system** sleep, and gates its own networking. **DISARM** requires the passcode (default **1234**, change it in Settings → Security). While disarmed the capture session is fully stopped — camera and mic draw nothing.
+
+### Battery: 24 hours vs 7 days
+
+Removing the live preview is what makes battery recording viable — a rendering display costs several watts and buys nothing (detections and encoding read sample buffers directly, not the screen).
+
+| While armed | Power behavior |
+|---|---|
+| Display | **May sleep** (only idle *system* sleep is prevented) — recording continues untouched |
+| Camera + encode | Configurable **1/2/5 fps** while armed (Settings → Recording; default 2 fps) |
+| Disarmed | Camera + mic **completely off**, session stopped |
+
+Honest math for a ~50–60 Wh laptop battery:
+
+- **24 hours: yes.** Display asleep + 1–2 fps ≈ 1.5–2.5 W blended → roughly 20–30+ hours.
+- **7 days: not with the camera on.** ~0.3 W average is mic-only territory. For a 5–7 day run, use the CLI [Security Mode](#security-mode-extended-battery) (`timelapse_security` — camera off, hourly audio chunks, sound-triggered clips); a matching low-power mode inside the GUI app is on the roadmap.
+
+Tip: put the Mac somewhere it can idle to display sleep (System Settings → Lock Screen), arm, and leave it. The alarm notifications still arrive with the screen asleep.
 
 ## Security Mode (Extended Battery)
 

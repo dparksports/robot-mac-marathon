@@ -18,6 +18,7 @@ final class RecordingStore {
     static let soundThresholdKey = "securityrobotmac.soundThreshold"
     static let motionThresholdKey = "securityrobotmac.motionThreshold"
     static let personConfidenceKey = "securityrobotmac.personConfidence"
+    static let armedFPSKey = "securityrobotmac.armedFPS"
 
     enum RecordMode: String, CaseIterable, Identifiable {
         case events      // record a clip on person/motion/sound trigger
@@ -98,6 +99,14 @@ final class RecordingStore {
     var personConfidence: Double {
         get { UserDefaults.standard.object(forKey: Self.personConfidenceKey) as? Double ?? 0.5 }
         set { UserDefaults.standard.set(newValue, forKey: Self.personConfidenceKey) }
+    }
+
+    /// Capture frame rate while armed. 1 fps ≈ iPad battery profile; the
+    /// preview runs at this rate too — except there is no preview, so this
+    /// directly scales camera + encoder draw.
+    var armedFPS: Int {
+        get { UserDefaults.standard.object(forKey: Self.armedFPSKey) as? Int ?? 2 }
+        set { UserDefaults.standard.set(newValue, forKey: Self.armedFPSKey) }
     }
 
     // MARK: Sessions
