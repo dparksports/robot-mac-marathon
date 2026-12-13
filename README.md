@@ -12,16 +12,16 @@ Prebuilt Apple Silicon artifacts are available on the [releases page](https://gi
 
 **v1.5.0 — Mac GUI app (SecurityRobotMac)**
 
-- [`robot-mac-gui-v1.8.0-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.8.0/robot-mac-gui-v1.8.0-macos-arm64.zip) — `SecurityRobotMac.app` (SwiftUI: person/motion/sound monitoring with battery-first no-preview design, event-triggered recording, signed-chain tamper protection, PIN-gated alarm notifications)
-- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.8.0/SHA256SUMS.txt) — SHA-256 checksum for the zip
+- [`robot-mac-gui-v1.9.0-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.9.0/robot-mac-gui-v1.9.0-macos-arm64.zip) — `SecurityRobotMac.app` (SwiftUI: person/motion/sound monitoring with battery-first no-preview design, event-triggered recording, signed-chain tamper protection, PIN-gated alarm notifications, master-timeline recordings browser)
+- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.9.0/SHA256SUMS.txt) — SHA-256 checksum for the zip
 
-Older releases: v1.7.0 (passcode UX hardening), v1.6.1 (first-arm crash fix), v1.6.0 (battery mode), v1.5.0 (Mac GUI app v1), v1.4.0 (one-command detection suite), v1.3.0 (iPad recorder), v1.2.0 (timestamp watermark), v1.1.0 (sleep-stall watchdog).
+Older releases: v1.8.0 (one-tap passcode change), v1.7.0 (passcode UX hardening), v1.6.1 (first-arm crash fix), v1.6.0 (battery mode), v1.5.0 (Mac GUI app v1), v1.4.0 (one-command detection suite), v1.3.0 (iPad recorder), v1.2.0 (timestamp watermark), v1.1.0 (sleep-stall watchdog).
 
 Install (the build is ad-hoc signed and unsigned — Gatekeeper rejects quarantined unsigned apps with a misleading "damaged/incomplete" error, so strip the quarantine flag once):
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt          # verify the download
-unzip robot-mac-gui-v1.8.0-macos-arm64.zip
+unzip robot-mac-gui-v1.9.0-macos-arm64.zip
 xattr -cr SecurityRobotMac.app           # remove quarantine (or double-click
 open SecurityRobotMac.app                #   "Install Security Robot.command")
 ```
@@ -271,7 +271,7 @@ A native SwiftUI macOS app that turns the recorder into a battery-first security
 - **Status dashboard** — arm state, recording status, detection numbers (motion %, person count, sound dB) as cheap text updates, and the event feed. No camera preview by design: detections keep running with the display asleep, and while disarmed the **camera and mic are completely off** (zero sensor draw).
 - **Detection events** — person (Vision framework, ~1 Hz), motion (strided luma diff), and sound (RMS dBFS) each trigger events with thumbnails, persisted per session as `events.jsonl`. In *Event clips* mode a trigger also starts (or extends) a 60 s HEVC clip; *Continuous* mode rotates segments like the iPad app; *Monitor only* records nothing.
 - **Alarm with PIN gate** — home-alarm semantics, on by default: while armed, any trigger starts a grace countdown (10/30/60 s, configurable) with a passcode banner across the app. Enter the passcode to cancel; otherwise a **macOS notification with a photo of the moment** is sent (shown even on the lock screen or another display), repeating on a 60 s cooldown until you disarm or enter the PIN. Same passcode as disarm (default 1234).
-- **Recordings browser** — every retained session with its segments, event thumbnails, and a player. Clicking an event seeks the player to that moment (events store the segment + offset).
+- **Recordings browser with master timeline** — every retained session opens onto a **coverage summary** ("18 h 24 m recorded · 2 events · no gaps ≥ 30 s"), a **per-hour grid** (green = recorded + quiet, dot-counted = events, amber = partial, red = uncovered gaps in continuous mode; camera-off hours in event-clip mode are shown as by-design), and a **master scrubber** spanning every segment: drag to any wall-clock moment and the right file loads and seeks automatically, playback auto-advances across segment boundaries, and event pins are clickable. The per-segment list below carries the integrity badges — timeline blocks take the same colors, doubling as an integrity map.
 - **Tamper protection** — every finished segment gets a SHA-256 + metadata record signed by a **Secure Enclave P-256 key** (falls back to Ed25519 in the Keychain on machines without an enclave). Segments are chained into a signed per-session `manifest.jsonl`; the manifest is re-signed after every append. The Verify tab (and the integrity badges in the Recordings browser) detects:
 
   | Tamper | Detected by |

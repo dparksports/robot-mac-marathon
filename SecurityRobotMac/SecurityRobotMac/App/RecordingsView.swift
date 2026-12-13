@@ -1,15 +1,18 @@
 import AVKit
 import SwiftUI
 
-/// Recordings browser: every retained session with its segments, integrity
-/// badges, persisted events, and playback (event click seeks the player).
+/// Recordings browser built around the session timeline: a coverage summary
+/// and per-hour grid answer "was every hour recorded, did anything happen?",
+/// and a master scrubber spans every segment so users scrub the whole
+/// session — drag anywhere, auto-advance between files — without opening
+/// individual clips. Per-segment integrity badges and the event list sit
+/// below.
 struct RecordingsView: View {
     @ObservedObject private var integrity = IntegrityManager.shared
     @StateObject private var sessions = LocalState<[URL]>([])
     @StateObject private var selectedSession = LocalState<URL?>(nil)
-    @StateObject private var selectedSegment = LocalState<URL?>(nil)
-    @StateObject private var sessionEvents = LocalState<[SecurityEvent]>([])
-    @StateObject private var player = LocalState<AVPlayer?>(nil)
+    @StateObject private var timeline = LocalState<SessionTimeline?>(nil)
+    @StateObject private var sessionPlayer = SessionPlayer()
 
     var body: some View {
         HStack(spacing: 0) {
@@ -56,116 +59,118 @@ struct RecordingsView: View {
         }
     }
 
-    // MARK: Session detail (segments + player + events)
+    // MARK: Session detail
 
     private func detail(for session: URL) -> some View {
-        HSplitView {
-            VStack(spacing: 0) {
-                segmentList(in: session)
-                Divider()
-                eventList(in: session)
+        VStack(spacing: 10) {
+            if let timeline = timeline.value {
+                summaryRow(timeline, session: session)
+                if !timeline.hourBuckets.isEmpty {
+                    HourGridView(buckets: timeline.hourBuckets, mode: timeline.mode) { hourStart in
+                        seekAndPlay(hourStart)
+                    }
+                }
+                VideoPlayer(player: sessionPlayer.player)
+                    .frame(height: 300)
+                SessionTimelineView(timeline: timeline, player: sessionPlayer) { segment in
+                    integrity.status(for: segment)
+                }
+                HSplitView {
+                    segmentList(timeline)
+                        .frame(minWidth: 340, idealWidth: 420)
+                    eventList(timeline)
+                        .frame(minWidth: 260, idealWidth: 320)
+                }
+                .frame(minHeight: 170)
+            } else {
+                ProgressView("Building timeline…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(minWidth: 360, idealWidth: 420)
-
-            playerPane
-                .frame(minWidth: 420, idealWidth: 520)
         }
+        .padding(12)
     }
 
-    private func segmentList(in session: URL) -> some View {
+    private func summaryRow(_ timeline: SessionTimeline, session: URL) -> some View {
+        HStack(spacing: 8) {
+            Text(session.lastPathComponent)
+                .font(.headline)
+            Text(timeline.mode.label)
+                .font(.caption)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.secondary.opacity(0.15)))
+            Spacer()
+            Text("\(SessionTimelineView.duration(timeline.totalRecorded)) recorded")
+            Text("· \(timeline.events.count) event\(timeline.events.count == 1 ? "" : "s")")
+            Text(timeline.gaps.isEmpty
+                 ? "· no gaps ≥ \(Int(SessionTimeline.gapThreshold)) s"
+                 : "· \(timeline.gaps.count) gap\(timeline.gaps.count == 1 ? "" : "s")")
+                .foregroundStyle(timeline.gaps.isEmpty ? Color.green : Color.orange)
+            if timeline.mode == .events {
+                Text("· camera off between events is by design")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout.monospacedDigit())
+    }
+
+    private func segmentList(_ timeline: SessionTimeline) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Segments")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
-                .padding(.top, 10)
-            List(RecordingStore.shared.segments(in: session), id: \.self,
-                 selection: selectedSegment.binding) { segment in
-                segmentRow(segment)
-                    .tag(segment)
+                .padding(.top, 8)
+            List(timeline.spans, id: \.segment) { span in
+                segmentRow(span)
             }
             .listStyle(.inset)
         }
-        .onChange(of: selectedSegment.value) { _, newValue in
-            guard let segment = newValue else { return }
-            player.value = AVPlayer(url: segment)
-        }
     }
 
-    private func segmentRow(_ segment: URL) -> some View {
+    private func segmentRow(_ span: SessionTimeline.Span) -> some View {
         HStack(spacing: 8) {
-            integrityBadge(for: segment)
+            integrityBadge(for: span.segment)
             VStack(alignment: .leading, spacing: 1) {
-                Text(segment.lastPathComponent)
+                Text(span.segment.lastPathComponent)
                     .font(.callout)
-                Text(RecordingStore.bytesDescription(fileSize(of: segment)))
+                Text("\(SessionTimelineView.duration(span.duration)) · "
+                     + RecordingStore.bytesDescription(fileSize(of: span.segment)))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-        }
-        .help(integrity.issue(for: segment) ?? "")
-    }
-
-    private func integrityBadge(for segment: URL) -> some View {
-        Group {
-            switch integrity.status(for: segment) {
-            case .verified: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            case .warning: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            case .tampered: Image(systemName: "xmark.shield.fill").foregroundStyle(.red)
-            case nil: Image(systemName: "questionmark.circle").foregroundStyle(.secondary)
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([span.segment])
+            } label: {
+                Image(systemName: "folder")
             }
+            .buttonStyle(.borderless)
+            .help("Reveal in Finder")
         }
-        .font(.callout)
+        .contentShape(Rectangle())
+        .onTapGesture { seekAndPlay(span.start) }
+        .help(integrity.issue(for: span.segment) ?? "Click to play this segment")
     }
 
-    private var playerPane: some View {
-        VStack(spacing: 0) {
-            if let player = player.value {
-                VideoPlayer(player: player)
-                if let segment = selectedSegment.value {
-                    HStack {
-                        Text(segment.lastPathComponent)
-                            .font(.caption.weight(.medium))
-                        Spacer()
-                        Button("Reveal in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([segment])
-                        }
-                        .font(.caption)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                }
-            } else {
-                VStack(spacing: 8) {
-                    Image(systemName: "play.rectangle")
-                        .font(.system(size: 44))
-                        .foregroundStyle(.secondary)
-                    Text("Select a segment to play")
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-
-    private func eventList(in session: URL) -> some View {
+    private func eventList(_ timeline: SessionTimeline) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Events (\(sessionEvents.value.count))")
+            Text("Events (\(timeline.events.count))")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
-                .padding(.top, 10)
-            if sessionEvents.value.isEmpty {
+                .padding(.top, 8)
+            if timeline.events.isEmpty {
                 Text("No events recorded in this session.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
             } else {
-                List(sessionEvents.value.reversed()) { event in
+                List(timeline.events.reversed()) { event in
                     Button {
-                        seek(to: event)
+                        seekAndPlay(event.timestamp)
                     } label: {
                         EventRow(event: event)
                     }
@@ -176,8 +181,6 @@ struct RecordingsView: View {
         }
         .frame(minHeight: 160)
     }
-
-    // MARK: Helpers
 
     private var emptyState: some View {
         VStack(spacing: 8) {
@@ -190,6 +193,8 @@ struct RecordingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    // MARK: Helpers
+
     private func reload() {
         sessions.value = RecordingStore.shared.sessions()
         if selectedSession.value == nil {
@@ -200,29 +205,31 @@ struct RecordingsView: View {
 
     private func reloadSessionDetail() {
         guard let session = selectedSession.value else {
-            sessionEvents.value = []
+            timeline.value = nil
             return
         }
-        sessionEvents.value = EventRecorder.events(in: session)
-        selectedSegment.value = RecordingStore.shared.segments(in: session).first
-        if let segment = selectedSegment.value {
-            player.value = AVPlayer(url: segment)
+        let newTimeline = SessionTimeline.build(from: session)
+        timeline.value = newTimeline
+        sessionPlayer.load(newTimeline)
+    }
+
+    private func seekAndPlay(_ date: Date) {
+        sessionPlayer.seek(to: date)
+        if !sessionPlayer.isPlaying {
+            sessionPlayer.togglePlay()
         }
     }
 
-    private func seek(to event: SecurityEvent) {
-        // Select the segment the event points at, then seek to the offset.
-        if let segmentName = event.segment {
-            let segmentURL = selectedSession.value?.appendingPathComponent(segmentName)
-            if segmentURL != selectedSegment.value, let segmentURL {
-                selectedSegment.value = segmentURL
-                player.value = AVPlayer(url: segmentURL)
+    private func integrityBadge(for segment: URL) -> some View {
+        Group {
+            switch integrity.status(for: segment) {
+            case .verified: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            case .warning: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            case .tampered: Image(systemName: "xmark.shield.fill").foregroundStyle(.red)
+            case nil: Image(systemName: "questionmark.circle").foregroundStyle(.secondary)
             }
         }
-        guard let player = player.value else { return }
-        let seconds = event.offsetSeconds.map { max($0 - 1, 0) } ?? 0
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
-        player.play()
+        .font(.callout)
     }
 
     private func fileSize(of url: URL) -> Int64 {
