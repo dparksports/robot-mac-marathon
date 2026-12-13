@@ -12,10 +12,10 @@ Prebuilt Apple Silicon artifacts are available on the [releases page](https://gi
 
 **v1.5.0 — Mac GUI app (SecurityRobotMac)**
 
-- [`robot-mac-gui-v1.9.0-2026-12-13-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.9.0-2026-12-13/robot-mac-gui-v1.9.0-2026-12-13-macos-arm64.zip) — `SecurityRobotMac.app` (SwiftUI: person/motion/sound monitoring with battery-first no-preview design, event-triggered recording, signed-chain tamper protection, PIN-gated alarm notifications, master-timeline recordings browser)
-- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.9.0-2026-12-13/SHA256SUMS.txt) — SHA-256 checksum for the zip
+- [`robot-mac-gui-v1.9.1-2026-12-13-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.9.1-2026-12-13/robot-mac-gui-v1.9.1-2026-12-13-macos-arm64.zip) — `SecurityRobotMac.app` (SwiftUI: person/motion/sound monitoring with battery-first no-preview design, event-triggered recording, signed-chain tamper protection, PIN-gated alarm notifications, master-timeline recordings browser)
+- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.9.1-2026-12-13/SHA256SUMS.txt) — SHA-256 checksum for the zip
 
-Older releases: v1.8.0-2026-12-13 (one-tap passcode change), v1.7.0-2026-12-13 (passcode UX hardening), v1.6.1-2026-12-13 (first-arm crash fix), v1.6.0-2026-12-13 (battery mode), v1.5.0-2026-12-13 (Mac GUI app v1), v1.4.0-2026-12-07 (one-command detection suite), v1.3.0-2026-12-07 (iPad recorder), v1.2.0-2026-12-06 (timestamp watermark), v1.1.0-2026-11-16 (sleep-stall watchdog).
+Older releases: v1.9.0-2026-12-13 (coverage timeline), v1.8.0-2026-12-13 (one-tap passcode change), v1.7.0-2026-12-13 (passcode UX hardening), v1.6.1-2026-12-13 (first-arm crash fix), v1.6.0-2026-12-13 (battery mode), v1.5.0-2026-12-13 (Mac GUI app v1), v1.4.0-2026-12-07 (one-command detection suite), v1.3.0-2026-12-07 (iPad recorder), v1.2.0-2026-12-06 (timestamp watermark), v1.1.0-2026-11-16 (sleep-stall watchdog).
 
 Release tags are `vX.Y.Z-YYYY.MM.DD` — semver for ordering, date for when it shipped.
 
@@ -23,7 +23,7 @@ Install (the build is ad-hoc signed and unsigned — Gatekeeper rejects quaranti
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt          # verify the download
-unzip robot-mac-gui-v1.9.0-2026-12-13-macos-arm64.zip
+unzip robot-mac-gui-v1.9.1-2026-12-13-macos-arm64.zip
 xattr -cr SecurityRobotMac.app           # remove quarantine (or double-click
 open SecurityRobotMac.app                #   "Install Security Robot.command")
 ```

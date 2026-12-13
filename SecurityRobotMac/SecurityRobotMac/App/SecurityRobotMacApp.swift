@@ -1,9 +1,18 @@
 import AppKit
+import AVKit
 import SwiftUI
 import UserNotifications
 
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Warm the media frameworks before anything materializes: the
+        // v1.9.0 crash was the Swift runtime failing to resolve an
+        // _AVKit_SwiftUI class's superclass because AVKit itself wasn't
+        // loaded. Referencing its ObjC classes links + loads AVKit at
+        // launch (see PlayerContainerView for the durable fix).
+        _ = AVPlayerView.self
+        _ = AVPlayer.self
+
         // Show alarm notifications as banners even while the app is in the
         // foreground (the alarm banner is visible, but the user may be on
         // another display or the screen may be locked).

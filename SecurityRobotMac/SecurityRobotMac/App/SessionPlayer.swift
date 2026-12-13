@@ -87,7 +87,7 @@ final class SessionPlayer: NSObject, ObservableObject {
             guard let self, let span = self.currentSpan else { return }
             let seconds = time.seconds
             self.currentWallClock = span.start.addingTimeInterval(seconds.isFinite && seconds >= 0 ? seconds : 0)
-            // Keep in sync with VideoPlayer's built-in transport controls.
+            // Keep in sync with AVPlayerView's built-in transport controls.
             let playing = self.player.rate > 0
             if playing != self.isPlaying {
                 self.isPlaying = playing

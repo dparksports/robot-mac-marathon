@@ -1,6 +1,31 @@
 import AVKit
 import SwiftUI
 
+/// Native AVPlayerView wrapped directly. This deliberately replaces
+/// SwiftUI's `VideoPlayer`: VideoPlayer lives in the _AVKit_SwiftUI
+/// framework, and its generic class metadata initialization aborted the
+/// Swift runtime on first materialization (getSuperclassMetadata fatal —
+/// the app binary links _AVKit_SwiftUI but not AVKit itself, so the
+/// superclass AVPlayerView couldn't be found). Referencing AVPlayerView
+/// here also force-links AVKit so the framework loads at launch.
+struct PlayerContainerView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.player = player
+        view.controlsStyle = .inline
+        view.allowsVideoFrameAnalysis = false
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        if nsView.player !== player {
+            nsView.player = player
+        }
+    }
+}
+
 /// Recordings browser built around the session timeline: a coverage summary
 /// and per-hour grid answer "was every hour recorded, did anything happen?",
 /// and a master scrubber spans every segment so users scrub the whole
@@ -70,7 +95,7 @@ struct RecordingsView: View {
                         seekAndPlay(hourStart)
                     }
                 }
-                VideoPlayer(player: sessionPlayer.player)
+                PlayerContainerView(player: sessionPlayer.player)
                     .frame(height: 300)
                 SessionTimelineView(timeline: timeline, player: sessionPlayer) { segment in
                     integrity.status(for: segment)
