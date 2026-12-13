@@ -43,5 +43,30 @@ fi
 cp Info-Mac.plist "$APP_DIR/Contents/Info.plist"
 printf 'APPL????' > "$APP_DIR/Contents/PkgInfo"
 
+# The linker's ad-hoc signature covers only the executable — Gatekeeper then
+# reports a quarantined download as "damaged/incomplete" because the bundle
+# has no resource seal. Re-sign the whole bundle ad-hoc now that Info.plist
+# and PkgInfo are in place, and verify the seal.
+if ! codesign --force --deep --sign - "$APP_DIR" 2>> "$BUILD_DIR/logs/compile.log"; then
+    echo "FAIL: codesign (see $BUILD_DIR/logs/compile.log)"
+    tail -10 "$BUILD_DIR/logs/compile.log"
+    exit 1
+fi
+if ! codesign --verify --deep --strict "$APP_DIR"; then
+    echo "FAIL: bundle signature verification"
+    exit 1
+fi
+
+# Double-clickable installer for downloads: strips the quarantine flag that
+# makes Gatekeeper reject unsigned apps, then opens the app.
+cat > "$BUILD_DIR/Install Security Robot.command" <<'EOF'
+#!/bin/bash
+cd "$(dirname "$0")"
+xattr -cr SecurityRobotMac.app
+open SecurityRobotMac.app
+EOF
+chmod +x "$BUILD_DIR/Install Security Robot.command"
+
 echo "Built: $APP_DIR"
+echo "Zip (with installer): ditto/zip from $BUILD_DIR — see README install steps"
 echo "Run:   open $APP_DIR   (grant Camera + Microphone access on first launch)"

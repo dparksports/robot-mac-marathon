@@ -17,12 +17,16 @@ Prebuilt Apple Silicon artifacts are available on the [releases page](https://gi
 
 Older releases: v1.4.0 (one-command detection suite), v1.3.0 (iPad recorder), v1.2.0 (timestamp watermark), v1.1.0 (sleep-stall watchdog).
 
-Verify a download before unpacking it:
+Install (the build is ad-hoc signed and unsigned — Gatekeeper rejects quarantined unsigned apps with a misleading "damaged/incomplete" error, so strip the quarantine flag once):
 
 ```bash
-shasum -a 256 -c SHA256SUMS.txt
-# robot-mac-gui-v1.5.0-macos-arm64.zip: OK
+shasum -a 256 -c SHA256SUMS.txt          # verify the download
+unzip robot-mac-gui-v1.5.0-macos-arm64.zip
+xattr -cr SecurityRobotMac.app           # remove quarantine (or double-click
+open SecurityRobotMac.app                #   "Install Security Robot.command")
 ```
+
+Grant Camera and Microphone access on first launch.
 
 The binary is unsigned, so clear the quarantine flag that macOS attaches to downloaded files, then start recording:
 
