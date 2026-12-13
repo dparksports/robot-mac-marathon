@@ -46,3 +46,6 @@ DerivedData/
 xcuserdata/
 *.xcuserstate
 
+
+# ZCode CLI workspace state
+.zcode/

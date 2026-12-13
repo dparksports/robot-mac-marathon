@@ -25,9 +25,13 @@ run "typecheck timelapse_security" swiftc -typecheck timelapse_security.swift
 run "typecheck clock" swiftc -typecheck clock.swift
 run "build stamp_templates" swiftc stamp_templates.swift -o stamp_templates
 
-# iPad app: real simulator build (no signing needed).
+# Mac GUI app: typecheck via the swiftc path (works with command line tools);
+# full .app assembly is SecurityRobotMac/build_app.sh.
+run "typecheck mac gui app" ./SecurityRobotMac/build_app.sh --check
+
+# iPad + Mac app Xcode builds (no signing needed).
 # The command-line-tools xcodebuild stub exists on PATH but exits non-zero,
-# so probe that it actually runs before attempting the build.
+# so probe that it actually runs before attempting the builds.
 if command -v xcodebuild >/dev/null 2>&1 && xcodebuild -version >/dev/null 2>&1; then
   run "build ipad app" xcodebuild \
     -project SecurityRobotiPad/SecurityRobotiPad.xcodeproj \
@@ -37,15 +41,26 @@ if command -v xcodebuild >/dev/null 2>&1 && xcodebuild -version >/dev/null 2>&1;
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
     -derivedDataPath SecurityRobotiPad/build/DerivedData \
     -quiet
+  run "build mac gui app" xcodebuild \
+    -project SecurityRobotMac/SecurityRobotMac.xcodeproj \
+    -scheme SecurityRobotMac \
+    -configuration Debug \
+    -destination 'generic/platform=macOS' \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    -derivedDataPath SecurityRobotMac/build/DerivedData \
+    -quiet
 else
   echo "=== build ipad app ... SKIP (no xcodebuild)"
+  echo "=== build mac gui app ... SKIP (no xcodebuild)"
 fi
 
 # Info.plist
 run "lint Info.plist" plutil -lint Info.plist
+run "lint mac app plist" plutil -lint SecurityRobotMac/Info-Mac.plist
 
 # Shell scripts: syntax only
 for f in *.sh; do run "bash -n $f" bash -n "$f"; done
+run "bash -n build_app.sh" bash -n SecurityRobotMac/build_app.sh
 
 # Python: compile without executing
 for f in *.py; do run "py_compile $f" python3 -I -m py_compile "$f"; done

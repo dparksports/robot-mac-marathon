@@ -6,18 +6,25 @@ A reliable, async-signal-safe macOS command-line tool for capturing video and au
   <img src="docs/infographic-modes.svg" alt="Two recording modes compared: Timelapse (continuous) and Security (low power)" width="840">
 </p>
 
-## Download (v1.0.0)
+## Download
 
-A prebuilt Apple Silicon binary of the Security recorder is available on the [releases page](https://github.com/dparksports/robot-mac-marathon/releases/tag/v1.0.0):
+Prebuilt Apple Silicon artifacts are available on the [releases page](https://github.com/dparksports/robot-mac-marathon/releases):
+
+**v1.1.0 — Mac GUI app**
+
+- [`robot-mac-gui-v1.1.0-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.1.0/robot-mac-gui-v1.1.0-macos-arm64.zip) — `SecurityRobotMac.app` (SwiftUI: live person/motion/sound monitoring, event-triggered recording, signed-chain tamper protection, PIN-gated alarm notifications)
+- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.1.0/SHA256SUMS.txt) — SHA-256 checksum for the zip
+
+**v1.0.0 — Security recorder CLI**
 
 - [`robot-security-timelapse-v1.0.0-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.0.0/robot-security-timelapse-v1.0.0-macos-arm64.zip) — the `timelapse_security` binary (Info.plist embedded), a `start.sh` restart wrapper, and a usage guide
 - [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.0.0/SHA256SUMS.txt) — SHA-256 checksum for the zip
 
-Verify the download before unpacking it:
+Verify a download before unpacking it:
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt
-# robot-security-timelapse-v1.0.0-macos-arm64.zip: OK
+# robot-mac-gui-v1.1.0-macos-arm64.zip: OK
 ```
 
 The binary is unsigned, so clear the quarantine flag that macOS attaches to downloaded files, then start recording:
@@ -253,6 +260,48 @@ Output: `coverage_report.html` — a visual timeline per mode (green recorded / 
 | `--stamp-tolerance <sec>` | `2` | Decoded-vs-expected drift that still verifies |
 | `--templates <dir>` | `templates` | Directory for `stamp_templates` glyph output |
 | `--output <html>` | `coverage_report.html` | Report path |
+
+## Mac GUI App (SecurityRobotMac)
+
+A native SwiftUI macOS app that turns the recorder into a live monitor: camera preview with **person boxes, motion %, and a sound meter** updating in real time, an **event feed**, a **session browser with playback**, and **tamper-evident recording**.
+
+### Features
+
+- **Live view** — camera preview with Vision-based person-detection rectangles drawn over the video, motion percentage, and a sound-level meter with the trigger threshold marked.
+- **Detection events** — person (Vision framework, ~1 Hz), motion (strided luma diff), and sound (RMS dBFS) each trigger events with thumbnails, persisted per session as `events.jsonl`. In *Event clips* mode a trigger also starts (or extends) a 60 s HEVC clip; *Continuous* mode rotates segments like the iPad app; *Monitor only* records nothing.
+- **Alarm with PIN gate** — home-alarm semantics, on by default: while armed, any trigger starts a grace countdown (10/30/60 s, configurable) with a passcode banner across the app. Enter the passcode to cancel; otherwise a **macOS notification with a photo of the moment** is sent (shown even on the lock screen or another display), repeating on a 60 s cooldown until you disarm or enter the PIN. Same passcode as disarm (default 1234).
+- **Recordings browser** — every retained session with its segments, event thumbnails, and a player. Clicking an event seeks the player to that moment (events store the segment + offset).
+- **Tamper protection** — every finished segment gets a SHA-256 + metadata record signed by a **Secure Enclave P-256 key** (falls back to Ed25519 in the Keychain on machines without an enclave). Segments are chained into a signed per-session `manifest.jsonl`; the manifest is re-signed after every append. The Verify tab (and the integrity badges in the Recordings browser) detects:
+
+  | Tamper | Detected by |
+  |---|---|
+  | Modified clip bytes | digest mismatch vs sidecar |
+  | Deleted segment | manifest chain break / missing file |
+  | Reordered / inserted clips | chain hash + unlisted-file check |
+  | Rebuilt manifest | signature over manifest digest |
+  | Frozen-frame splices | burned-in stamp presence check |
+
+  The private key never leaves the Secure Enclave. **Limits, stated plainly:** this proves integrity against anyone without that key — it cannot detect footage re-signed by someone running this app on this Mac after tampering. Export the public key (Verify tab) and keep a copy elsewhere to verify recordings on another machine. The burned-in watermark stays byte-compatible with `detect_gaps.py --decode` (`StampGeometry.swift` mirrors the CLI recorder's geometry), so pixel-level decode cross-checks still work.
+
+### Build & run
+
+With **Xcode**: open `SecurityRobotMac/SecurityRobotMac.xcodeproj`, select your team in Signing & Capabilities, Run.
+
+Without **Xcode** (command line tools only):
+
+```bash
+./SecurityRobotMac/build_app.sh
+open SecurityRobotMac/build/SecurityRobotMac.app
+```
+
+Grant Camera and Microphone access on first launch. Recordings live in
+`Application Support → SecurityRobotMac → Recordings/session-*/` (one folder
+per armed period: `rec-*.mov` segments, `.mov.sig.json` sidecars, signed
+`manifest.jsonl` + `manifest.sig`, `events.jsonl`, `thumbnails/`).
+
+### Arming
+
+Same flow as the iPad app: **ARM** → 5 s countdown (click anywhere to cancel) → armed. While armed the app records per the selected mode, prevents system/display sleep, and gates its own networking. **DISARM** requires the passcode (default **1234**, change it in Settings → Security).
 
 ## Security Mode (Extended Battery)
 

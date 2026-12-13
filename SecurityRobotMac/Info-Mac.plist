@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.dparksports.SecurityRobotMac</string>
+	<key>CFBundleName</key>
+	<string>Security Robot</string>
+	<key>CFBundleDisplayName</key>
+	<string>Security Robot</string>
+	<key>CFBundleExecutable</key>
+	<string>SecurityRobotMac</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>NSCameraUsageDescription</key>
+	<string>This app records video with burned-in timestamps while armed for security monitoring.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>This app monitors sound level to trigger security recording and records an audio track with clips.</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>
