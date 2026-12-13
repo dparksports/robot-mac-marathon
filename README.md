@@ -10,21 +10,18 @@ A reliable, async-signal-safe macOS command-line tool for capturing video and au
 
 Prebuilt Apple Silicon artifacts are available on the [releases page](https://github.com/dparksports/robot-mac-marathon/releases):
 
-**v1.1.0 — Mac GUI app**
+**v1.5.0 — Mac GUI app (SecurityRobotMac)**
 
-- [`robot-mac-gui-v1.1.0-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.1.0/robot-mac-gui-v1.1.0-macos-arm64.zip) — `SecurityRobotMac.app` (SwiftUI: live person/motion/sound monitoring, event-triggered recording, signed-chain tamper protection, PIN-gated alarm notifications)
-- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.1.0/SHA256SUMS.txt) — SHA-256 checksum for the zip
+- [`robot-mac-gui-v1.5.0-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.5.0/robot-mac-gui-v1.5.0-macos-arm64.zip) — `SecurityRobotMac.app` (SwiftUI: live person/motion/sound monitoring, event-triggered recording, signed-chain tamper protection, PIN-gated alarm notifications)
+- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.5.0/SHA256SUMS.txt) — SHA-256 checksum for the zip
 
-**v1.0.0 — Security recorder CLI**
-
-- [`robot-security-timelapse-v1.0.0-macos-arm64.zip`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.0.0/robot-security-timelapse-v1.0.0-macos-arm64.zip) — the `timelapse_security` binary (Info.plist embedded), a `start.sh` restart wrapper, and a usage guide
-- [`SHA256SUMS.txt`](https://github.com/dparksports/robot-mac-marathon/releases/download/v1.0.0/SHA256SUMS.txt) — SHA-256 checksum for the zip
+Older releases: v1.4.0 (one-command detection suite), v1.3.0 (iPad recorder), v1.2.0 (timestamp watermark), v1.1.0 (sleep-stall watchdog).
 
 Verify a download before unpacking it:
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt
-# robot-mac-gui-v1.1.0-macos-arm64.zip: OK
+# robot-mac-gui-v1.5.0-macos-arm64.zip: OK
 ```
 
 The binary is unsigned, so clear the quarantine flag that macOS attaches to downloaded files, then start recording:
