@@ -212,11 +212,27 @@ final class CapturePipeline: NSObject, ObservableObject {
         Logger.capture.info("Capture session running (\(self.activeFPS) fps target)")
     }
 
-    /// Hardware fps throttle. On failure the software rate-limit gate in
-    /// `captureOutput` still bounds the rate.
+    /// Hardware fps throttle. macOS throws an (Swift-uncatchable) ObjC
+    /// NSException from `activeVideoMin/MaxFrameDuration` when the duration
+    /// isn't supported by the active format — so validate against the
+    /// format's supported frame-rate ranges first and skip when out of
+    /// range. Either way, the software rate-limit gate in `captureOutput`
+    /// enforces the fps.
     private func applyFrameDuration(_ fps: Int32) {
         guard let device = videoDeviceInput?.device else { return }
-        let duration = CMTime(value: 1, timescale: max(fps, 1))
+        let targetFPS = Double(max(fps, 1))
+        let supported = device.activeFormat.videoSupportedFrameRateRanges
+        let inRange = supported.contains { range in
+            targetFPS >= range.minFrameRate - 0.01 && targetFPS <= range.maxFrameRate + 0.01
+        }
+        guard inRange else {
+            let ranges = supported.map {
+                String(format: "%.0f–%.0f", $0.minFrameRate, $0.maxFrameRate)
+            }.joined(separator: ", ")
+            Logger.capture.info("Hardware fps throttle skipped: \(targetFPS, format: .fixed(precision: 0)) fps outside format ranges [\(ranges, privacy: .public)] — software gate enforces it")
+            return
+        }
+        let duration = CMTime(value: 1, timescale: Int32(max(fps, 1)))
         do {
             try device.lockForConfiguration()
             device.activeVideoMinFrameDuration = duration

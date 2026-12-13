@@ -1,28 +1,46 @@
 import CryptoKit
 import Foundation
-import Security
 import os
 
 /// The signing key for tamper evidence. Prefers a Secure Enclave P-256 key
 /// (the private key never leaves the chip, so footage cannot be re-signed
-/// off this Mac); falls back to an Ed25519 key stored in the Keychain on
-/// machines without an enclave (VMs, Intel Macs without T2).
+/// off this Mac); falls back to an Ed25519 key on machines without an
+/// enclave (VMs, Intel Macs without T2).
 ///
-/// Either way the key is created once and persisted; the public key is
-/// exportable so recordings can be verified on another machine.
+/// Storage: a `0600` file under Application Support, NOT the login Keychain.
+/// Keychain ACLs are keyed to the app's path/signature, so every re-download
+/// of the app would otherwise trigger a "wants to access your keychain"
+/// password prompt. The enclave seed blob is device-bound (useless off this
+/// Mac's Secure Enclave), and the whole threat model assumes user-level
+/// filesystem access anyway — see the Verify tab's limits note.
 final class IntegrityKey {
     enum Backend: String {
         case secureEnclave = "Secure Enclave (P-256)"
-        case keychainFallback = "Keychain (Ed25519)"
+        case keychainFallback = "Local file (Ed25519)"
     }
 
-    enum KeyError: Error { case keychain(OSStatus) }
+    enum KeyError: Error { case unavailable }
 
     static let shared = IntegrityKey()
 
-    private static let service = "com.dparksports.SecurityRobotMac.integrity"
-    private static let enclaveAccount = "enclave-seed"
-    private static let fallbackAccount = "ed25519-key"
+    /// Test hook: redirect key storage (defaults to the app's real location).
+    static var storageDirectoryOverride: URL?
+
+    private static var storageDirectory: URL {
+        let directory = storageDirectoryOverride
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("SecurityRobotMac", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private static var enclaveSeedURL: URL {
+        storageDirectory.appendingPathComponent("integrity-key.seed")
+    }
+
+    private static var fallbackKeyURL: URL {
+        storageDirectory.appendingPathComponent("integrity-key-ed25519.raw")
+    }
 
     private let enclaveKey: SecureEnclave.P256.Signing.PrivateKey?
     private let fallbackKey: Curve25519.Signing.PrivateKey?
@@ -38,12 +56,12 @@ final class IntegrityKey {
             Logger.integrity.info("Integrity key: Secure Enclave P-256")
             return
         }
-        // 2. Fall back to Ed25519 in the Keychain.
+        // 2. Fall back to Ed25519 stored on disk.
         enclaveKey = nil
         fallbackKey = Self.loadOrCreateFallbackKey()
         backend = .keychainFallback
         if fallbackKey != nil {
-            Logger.integrity.warning("Integrity key: no Secure Enclave — using Keychain Ed25519 fallback")
+            Logger.integrity.warning("Integrity key: no Secure Enclave — using Ed25519 file fallback")
         } else {
             Logger.integrity.fault("Integrity key: creation failed entirely — signing unavailable")
         }
@@ -59,7 +77,7 @@ final class IntegrityKey {
         if let fallbackKey {
             return try fallbackKey.signature(for: data)
         }
-        throw KeyError.keychain(errSecItemNotFound)
+        throw KeyError.unavailable
     }
 
     func verify(_ signature: Data, for data: Data) -> Bool {
@@ -112,8 +130,9 @@ final class IntegrityKey {
     // MARK: Key loading / creation
 
     private static func loadOrCreateEnclaveKey() -> SecureEnclave.P256.Signing.PrivateKey? {
-        if let blob = keychainRead(account: enclaveAccount) {
-            return try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob)
+        if let data = try? Data(contentsOf: enclaveSeedURL), !data.isEmpty,
+           let key = try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: data) {
+            return key
         }
         do {
             var error: Unmanaged<CFError>?
@@ -122,7 +141,7 @@ final class IntegrityKey {
                 return nil
             }
             let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: accessControl)
-            try keychainWrite(key.dataRepresentation, account: enclaveAccount)
+            try writeSeedFile(key.dataRepresentation, to: enclaveSeedURL)
             return key
         } catch {
             return nil
@@ -130,52 +149,24 @@ final class IntegrityKey {
     }
 
     private static func loadOrCreateFallbackKey() -> Curve25519.Signing.PrivateKey? {
-        if let raw = keychainRead(account: fallbackAccount),
+        if let raw = try? Data(contentsOf: fallbackKeyURL), !raw.isEmpty,
            let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) {
             return key
         }
         let key = Curve25519.Signing.PrivateKey()
         do {
-            try keychainWrite(key.rawRepresentation, account: fallbackAccount)
+            try writeSeedFile(key.rawRepresentation, to: fallbackKeyURL)
         } catch {
             return nil
         }
         return key
     }
 
-    // MARK: Keychain helpers
-
-    private static func keychainRead(account: String) -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess else { return nil }
-        return item as? Data
-    }
-
-    private static func keychainWrite(_ data: Data, account: String) throws {
-        let baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        let updateStatus = SecItemUpdate(baseQuery as CFDictionary,
-                                         [kSecValueData as String: data] as CFDictionary)
-        if updateStatus == errSecItemNotFound {
-            var addQuery = baseQuery
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            let status = SecItemAdd(addQuery as CFDictionary, nil)
-            guard status == errSecSuccess else { throw KeyError.keychain(status) }
-        } else if updateStatus != errSecSuccess {
-            throw KeyError.keychain(updateStatus)
-        }
+    /// Writes a key file with owner-only permissions (0600).
+    private static func writeSeedFile(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes(
+            [.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     // MARK: Hash formatting
