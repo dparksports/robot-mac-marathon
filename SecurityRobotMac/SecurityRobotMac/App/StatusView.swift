@@ -11,6 +11,7 @@ struct StatusView: View {
     @ObservedObject private var feed = EventFeed.shared
     @ObservedObject private var network = NetworkGate.shared
     @ObservedObject private var power = PowerMonitor.shared
+    @StateObject private var showingChangePasscode = LocalState(false)
 
     var body: some View {
         ScrollView {
@@ -27,6 +28,7 @@ struct StatusView: View {
             }
             .padding(20)
         }
+        .sheet(isPresented: showingChangePasscode.binding) { ChangePasscodeSheet() }
     }
 
     // MARK: Permission
@@ -96,15 +98,23 @@ struct StatusView: View {
                 }
 
                 if arming.passcodeIsDefault {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 10) {
                         Image(systemName: "exclamationmark.shield.fill")
+                            .font(.title3)
                             .foregroundStyle(.orange)
-                        Text("Default passcode (1234) in use — anyone could disarm the camera. Set your own in Settings → Security (needs the current passcode to change).")
-                            .font(.caption)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Factory default passcode is still in use — anyone could disarm the camera.")
+                                .font(.caption.weight(.semibold))
+                            Text("Set your own 4-digit passcode; it guards disarm and alarm cancellation.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
+                        Button("Change passcode…") { showingChangePasscode.value = true }
+                            .controlSize(.small)
                     }
-                    .padding(8)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.12)))
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
                 }
 
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {

@@ -7,11 +7,7 @@ struct SettingsSheet: View {
     @ObservedObject private var pipeline = CapturePipeline.shared
     @ObservedObject private var power = PowerMonitor.shared
     @ObservedObject private var arming = ArmingController.shared
-    @StateObject private var currentPasscode = LocalState("")
-    @StateObject private var newPasscode = LocalState("")
-    @StateObject private var confirmPasscode = LocalState("")
-    @StateObject private var passcodeMessage = LocalState<String?>(nil)
-    @StateObject private var passcodeIsError = LocalState(false)
+    @StateObject private var showingChangePasscode = LocalState(false)
     @StateObject private var confirmDelete = LocalState(false)
 
     var body: some View {
@@ -32,6 +28,7 @@ struct SettingsSheet: View {
             }
         }
         .frame(width: 460, height: 560)
+        .sheet(isPresented: showingChangePasscode.binding) { ChangePasscodeSheet() }
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -188,56 +185,17 @@ struct SettingsSheet: View {
                 .foregroundStyle(.secondary)
 
             if arming.passcodeIsDefault {
-                Label("Default passcode (1234) is active — anyone could disarm the camera. Set your own.", systemImage: "exclamationmark.shield.fill")
+                Label("Factory default passcode is still in use — set your own.", systemImage: "exclamationmark.shield.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
 
-            SecureField("Current passcode (to authorize a change)", text: currentPasscode.binding)
-                .onChange(of: currentPasscode.value) { _, value in
-                    currentPasscode.value = String(value.filter(\.isNumber).prefix(4))
-                }
-            SecureField("New 4-digit passcode", text: newPasscode.binding)
-                .onChange(of: newPasscode.value) { _, value in
-                    newPasscode.value = String(value.filter(\.isNumber).prefix(4))
-                }
-            SecureField("Confirm new passcode", text: confirmPasscode.binding)
-                .onChange(of: confirmPasscode.value) { _, value in
-                    confirmPasscode.value = String(value.filter(\.isNumber).prefix(4))
-                }
-            if let message = passcodeMessage.value {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(passcodeIsError.value ? Color.red : Color.green)
-            }
-            Button("Update passcode") { updatePasscode() }
-        }
-    }
+            Button("Change passcode…") { showingChangePasscode.value = true }
 
-    private func updatePasscode() {
-        // Changing the code requires knowing the current one — like any
-        // alarm panel. This is the one place a passcode change is possible.
-        guard arming.verifyPasscode(currentPasscode.value) else {
-            passcodeMessage.value = "Current passcode is incorrect"
-            passcodeIsError.value = true
-            return
+            Text("Changing it requires the current passcode, like any alarm panel. It also works while armed.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
-        guard newPasscode.value.count == 4 else {
-            passcodeMessage.value = "New passcode must be 4 digits"
-            passcodeIsError.value = true
-            return
-        }
-        guard newPasscode.value == confirmPasscode.value else {
-            passcodeMessage.value = "New passcodes don't match"
-            passcodeIsError.value = true
-            return
-        }
-        arming.setPasscode(newPasscode.value)
-        passcodeMessage.value = "Passcode saved — use it to disarm and to cancel alarm notifications"
-        passcodeIsError.value = false
-        currentPasscode.value = ""
-        newPasscode.value = ""
-        confirmPasscode.value = ""
     }
 
     // MARK: Status
