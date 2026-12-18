@@ -11,9 +11,9 @@
 	<key>CFBundleExecutable</key>
 	<string>SecurityRobotMac</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.10.1</string>
+	<string>2026.12.17</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2026.12.17</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>NSCameraUsageDescription</key>

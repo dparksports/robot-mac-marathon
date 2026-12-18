@@ -17,7 +17,7 @@ Prebuilt Apple Silicon artifacts are available on the [releases page](https://gi
 
 Older releases: v1.9.0-2026-12-13 (coverage timeline), v1.8.0-2026-12-13 (one-tap passcode change), v1.7.0-2026-12-13 (passcode UX hardening), v1.6.1-2026-12-13 (first-arm crash fix), v1.6.0-2026-12-13 (battery mode), v1.5.0-2026-12-13 (Mac GUI app v1), v1.4.0-2026-12-07 (one-command detection suite), v1.3.0-2026-12-07 (iPad recorder), v1.2.0-2026-12-06 (timestamp watermark), v1.1.0-2026-11-16 (sleep-stall watchdog).
 
-Release tags are `vX.Y.Z-YYYY.MM.DD` — semver for ordering, date for when it shipped.
+Release versions are the date (CalVer): the version string, git tag, and release title are the same string — `2026.12.17` — and a second release the same day appends `.N` (`2026.12.17.2`). One command does a release: `./release.sh "what this release does" [notes.md]` stamps the date into the app, gates on `./ci.sh`, commits, tags, pushes, and publishes. Historical `v1.x-YYYY-MM-DD` tags predate the switch.
 
 Install (the build is ad-hoc signed and unsigned — Gatekeeper rejects quarantined unsigned apps with a misleading "damaged/incomplete" error, so strip the quarantine flag once):
 
