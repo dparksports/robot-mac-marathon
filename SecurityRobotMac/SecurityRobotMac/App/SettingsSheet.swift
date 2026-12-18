@@ -7,7 +7,9 @@ struct SettingsSheet: View {
     @ObservedObject private var pipeline = CapturePipeline.shared
     @ObservedObject private var power = PowerMonitor.shared
     @ObservedObject private var arming = ArmingController.shared
+    @ObservedObject private var monitor = SleepInterruptionMonitor.shared
     @StateObject private var showingChangePasscode = LocalState(false)
+    @StateObject private var showingPushSetup = LocalState(false)
     @StateObject private var confirmDelete = LocalState(false)
 
     var body: some View {
@@ -30,6 +32,7 @@ struct SettingsSheet: View {
         }
         .frame(width: 460, height: 560)
         .sheet(isPresented: showingChangePasscode.binding) { ChangePasscodeSheet() }
+        .sheet(isPresented: showingPushSetup.binding) { PushSetupSheet() }
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -187,20 +190,23 @@ struct SettingsSheet: View {
     /// asleep, so its host is allowlisted through the armed network gate.
     private var sleepPushSection: some View {
         Section("Sleep interruptions") {
-            TextField("Push URL — ntfy.sh topic or any POST endpoint (optional)",
-                      text: Binding(
-                        get: { SleepInterruptionMonitor.shared.pushURL ?? "" },
-                        set: { newValue in
-                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                            UserDefaults.standard.set(trimmed, forKey: SleepInterruptionMonitor.pushURLKey)
-                            NetworkGate.shared.allowHost(URL(string: trimmed)?.host)
-                        }))
-            .textFieldStyle(.roundedBorder)
-            .autocorrectionDisabled()
-            Text("If armed session is interrupted by a system sleep (power button,  Sleep, lid close) you get a notification immediately and again on wake, and the gap is labeled in the Recordings browser. A push URL also notifies your device — leave empty to disable.")
+            Button {
+                showingPushSetup.value = true
+            } label: {
+                Label(monitor.pushURL == nil
+                      ? "Set up push notifications…"
+                      : "Push on — \(Self.pushStatus(monitor.pushURL)) — configure…",
+                      systemImage: monitor.pushURL == nil ? "bell.slash" : "bell.badge.fill")
+            }
+            Text("If the armed session is interrupted by a system sleep (power button,  Sleep, lid close) you get a notification immediately and again on wake, and the gap is labeled in the Recordings browser. Push also notifies your device — setup generates a topic, shows a QR code for your phone, and sends a test push to confirm.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private static func pushStatus(_ urlString: String?) -> String {
+        guard let urlString, let url = URL(string: urlString) else { return "off" }
+        return "\(url.host ?? "") · \(url.lastPathComponent.prefix(10))…"
     }
 
     // MARK: Security

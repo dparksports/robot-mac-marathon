@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import os
+import Security
 import UserNotifications
 
 /// "Cushion" for the accidental power-button press (or  Sleep / lid close)
@@ -102,6 +103,62 @@ final class SleepInterruptionMonitor: ObservableObject {
     /// push endpoint. Main thread only.
     func applyGateAllowlist() {
         NetworkGate.shared.allowHost(URL(string: pushURL ?? "")?.host)
+    }
+
+    /// Fresh unguessable topic URL for the setup sheet: on a public ntfy
+    /// topic the name is the only credential, so it's 16 random bytes from
+    /// SecRandomCopyBytes.
+    static func generateTopicURL() -> URL? {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            return nil
+        }
+        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        return URL(string: "https://ntfy.sh/secrobot-\(hex)")
+    }
+
+    /// Applies a push endpoint from the setup sheet: stores it, mirrors it
+    /// to the CLI recorder's config when asked, and syncs the armed gate
+    /// allowlist so the very next push (test or real) can leave the Mac.
+    /// Clearing also removes the shared CLI file — one switch, both tools.
+    /// Main thread only.
+    static func applyPushURL(_ urlString: String?, shareWithCLI: Bool = false) {
+        let trimmed = (urlString ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cliPath = NSHomeDirectory() + "/.securityrobot/push_url"
+        if trimmed.isEmpty {
+            UserDefaults.standard.removeObject(forKey: pushURLKey)
+            try? FileManager.default.removeItem(atPath: cliPath)
+        } else {
+            UserDefaults.standard.set(trimmed, forKey: pushURLKey)
+            if shareWithCLI {
+                try? FileManager.default.createDirectory(
+                    atPath: (cliPath as NSString).deletingLastPathComponent,
+                    withIntermediateDirectories: true)
+                try? trimmed.write(toFile: cliPath, atomically: true, encoding: .utf8)
+            }
+        }
+        shared.applyGateAllowlist()
+    }
+
+    /// Round-trip test from the setup sheet: posts through the same gated
+    /// path as real pushes, so a received test proves the endpoint AND the
+    /// armed allowlist both work. False = nothing configured or the POST
+    /// threw.
+    func sendTestPush() async -> Bool {
+        guard let urlString = pushURL, let url = URL(string: urlString) else { return false }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Security Robot", forHTTPHeaderField: "Title")
+        request.httpBody = Data("Test push from SecurityRobotMac — if this arrived, the sleep cushion is live.".utf8)
+        request.timeoutInterval = 8
+        do {
+            _ = try await NetworkGate.shared.fetch(request)
+            Logger.app.info("Test push sent to \(url.host ?? "-", privacy: .public)")
+            return true
+        } catch {
+            Logger.app.error("Test push failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
     }
 
     // MARK: Delivery

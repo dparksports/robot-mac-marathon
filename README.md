@@ -329,7 +329,7 @@ An explicit sleep — power button,  Sleep, lid close — is a demand macOS does
 - **Immediately**: the open segment is **sealed** (pre-sleep footage stays valid), a notification banner with sound fires, and a `sleep` record is appended to the session's signed manifest.
 - **On wake**: capture restarts right away (no stall-watchdog wait), a second banner reports the pause length, and it appears the moment you unlock — frames only flow again after unlock. The launcher-less app resumes on its own; no re-arm needed.
 - **In the Recordings browser**: the resulting hole is labeled **system sleep** (timeline tooltip + coverage summary) instead of reading as unexplained data loss.
-- **Optional remote push** — Settings → Sleep interruptions: a POST endpoint (e.g. an ntfy.sh topic) that notifies your phone *while the Mac is asleep* — the only channel that reaches you during the gap. The push host is allowlisted through the armed network gate; the CLI recorder reads the same `~/.securityrobot/push_url` when the setting is empty.
+- **Optional remote push** — Settings → Sleep interruptions → **Set up push notifications…**: a guided flow that generates a random ntfy.sh topic on-device, shows a **QR code** to subscribe your phone (or accepts a custom/self-hosted POST endpoint), and **sends a test push** through the same gated path as real ones so you confirm the chain works. The push host is allowlisted through the armed network gate; the CLI recorder reads the same `~/.securityrobot/push_url` (mirrored by the setup's "share with CLI" toggle).
 
 Idle sleep is still prevented outright while armed (`SleepKeeper`); this cushion covers the explicit-sleep paths that no assertion can block.
 
