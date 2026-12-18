@@ -16,6 +16,7 @@ struct SettingsSheet: View {
                 detectionSection
                 alarmSection
                 recordingSection
+                sleepPushSection
                 securitySection
                 statusSection
             }
@@ -173,6 +174,32 @@ struct SettingsSheet: View {
             } message: {
                 Text("Every session, segment, sidecar, and event log will be removed. This cannot be undone.")
             }
+        }
+    }
+
+    // MARK: Sleep interruptions
+
+    /// Cushion for the accidental power-button press while armed: an
+    /// explicit system sleep can't be vetoed, so the app notifies (banner
+    /// on sleep, resume banner on wake), seals the segment, and labels the
+    /// timeline gap. An optional push URL extends that to a phone/device
+    /// via POST — the only channel that reaches the user while the Mac is
+    /// asleep, so its host is allowlisted through the armed network gate.
+    private var sleepPushSection: some View {
+        Section("Sleep interruptions") {
+            TextField("Push URL — ntfy.sh topic or any POST endpoint (optional)",
+                      text: Binding(
+                        get: { SleepInterruptionMonitor.shared.pushURL ?? "" },
+                        set: { newValue in
+                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            UserDefaults.standard.set(trimmed, forKey: SleepInterruptionMonitor.pushURLKey)
+                            NetworkGate.shared.allowHost(URL(string: trimmed)?.host)
+                        }))
+            .textFieldStyle(.roundedBorder)
+            .autocorrectionDisabled()
+            Text("If armed session is interrupted by a system sleep (power button,  Sleep, lid close) you get a notification immediately and again on wake, and the gap is labeled in the Recordings browser. A push URL also notifies your device — leave empty to disable.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

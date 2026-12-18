@@ -317,6 +317,36 @@ final class CapturePipeline: NSObject, ObservableObject {
         }
     }
 
+    // MARK: System-sleep cushion (main thread, from SleepInterruptionMonitor)
+
+    /// macOS is about to sleep (power button /  Sleep / lid close) — a
+    /// demand the app cannot veto. Seal the open segment so pre-sleep
+    /// footage is valid on disk, and record a `sleep` line in the manifest
+    /// so the Recordings browser can label the resulting gap. Recording
+    /// resumes in a fresh segment after wake.
+    func sealForSystemSleep(at date: Date) {
+        videoQueue.async { [weak self] in
+            guard let self, self.segmentURL != nil else { return }
+            self.finishCurrentSegment(closingSession: false)
+            Logger.capture.info("Segment sealed for system sleep")
+        }
+        manifest?.appendSleepInterruption(at: date)
+    }
+
+    /// Back from sleep: restart the session right away instead of waiting
+    /// for the stall watchdog's next tick. Frames only flow again once the
+    /// Mac is unlocked; the next delivered frame opens a fresh segment
+    /// (continuous mode).
+    func resumeAfterSystemSleep() {
+        guard armed else { return }
+        sessionQueue.async { [weak self] in
+            guard let self, self.sessionConfigured else { return }
+            self.session.stopRunning()
+            self.session.startRunning()
+            Logger.capture.info("Capture session restarted after wake")
+        }
+    }
+
     /// Final cleanup on app termination: waits (bounded) for the last segment
     /// to finalize, sign, and close the manifest. Called from the main thread.
     func finishEverythingSync(timeout: TimeInterval = 8) {

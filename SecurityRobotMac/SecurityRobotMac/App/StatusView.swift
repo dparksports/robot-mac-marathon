@@ -11,6 +11,7 @@ struct StatusView: View {
     @ObservedObject private var feed = EventFeed.shared
     @ObservedObject private var network = NetworkGate.shared
     @ObservedObject private var power = PowerMonitor.shared
+    @ObservedObject private var sleepMonitor = SleepInterruptionMonitor.shared
     @StateObject private var showingChangePasscode = LocalState(false)
 
     var body: some View {
@@ -22,6 +23,9 @@ struct StatusView: View {
                 if arming.state == .countdown {
                     countdownCard
                 }
+                if arming.state == .armed, let interruption = sleepMonitor.current {
+                    sleepInterruptionCard(interruption)
+                }
                 stateCard
                 detectionCard
                 eventCard
@@ -29,6 +33,41 @@ struct StatusView: View {
             .padding(20)
         }
         .sheet(isPresented: showingChangePasscode.binding) { ChangePasscodeSheet() }
+    }
+
+    // MARK: Sleep interruption
+
+    /// Visible while armed after an explicit sleep (accidental power
+    /// button,  Sleep, lid close): what happened, what's saved, and that
+    /// recording self-resumes — so the user doesn't re-arm blindly.
+    private func sleepInterruptionCard(_ interruption: SleepInterruptionMonitor.Interruption) -> some View {
+        GroupBox {
+            HStack(spacing: 10) {
+                Image(systemName: "zzz")
+                    .font(.title2)
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Recording interrupted by system sleep")
+                        .font(.headline)
+                    Text(Self.interruptionDescription(interruption))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private static func interruptionDescription(_ interruption: SleepInterruptionMonitor.Interruption) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        let stopped = "Stopped at \(formatter.string(from: interruption.sleepAt)). Footage so far is saved"
+        if let wakeAt = interruption.wakeAt {
+            return stopped + " — resumed at \(formatter.string(from: wakeAt)). Camera starts once the Mac is unlocked."
+        }
+        return stopped + "; recording resumes automatically on wake."
     }
 
     // MARK: Permission

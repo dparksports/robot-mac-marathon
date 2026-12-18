@@ -68,7 +68,8 @@ struct SessionTimelineView: View {
                     .fill(Color.red.opacity(0.55))
                     .frame(width: max(x(for: gap.end, width: width) - startX, 1), height: 20)
                     .offset(x: startX, y: 22)
-                    .help("Gap: \(Self.duration(gap.duration)) with no footage")
+                    .help(gap.cause.map { "Gap: \(Self.duration(gap.duration)) — \($0)" }
+                          ?? "Gap: \(Self.duration(gap.duration)) with no footage")
             }
         }
     }

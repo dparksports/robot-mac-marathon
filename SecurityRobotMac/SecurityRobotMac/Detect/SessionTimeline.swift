@@ -32,6 +32,10 @@ final class SessionTimeline {
     struct Gap: Equatable {
         let start: Date
         let end: Date
+        /// "system sleep" when a manifest sleep record lines up with the
+        /// gap (armed-session power button /  Sleep / lid close); nil for
+        /// unexplained holes.
+        let cause: String?
 
         var duration: TimeInterval { end.timeIntervalSince(start) }
     }
@@ -89,11 +93,18 @@ final class SessionTimeline {
             : (start: spans[0].start, end: spans[spans.count - 1].end)
 
         var gaps: [Gap] = []
+        let sleepDates = readSleepDates(from: session)
         for (index, span) in spans.enumerated() where index > 0 {
             let previous = spans[index - 1]
             let gap = span.start.timeIntervalSince(previous.end)
             if gap >= gapThreshold {
-                gaps.append(Gap(start: previous.end, end: span.start))
+                // A sleep record lands just before the gap opens (the
+                // segment was sealed at sleep time), so look slightly back.
+                let caused = sleepDates.contains { sleepDate in
+                    sleepDate >= previous.end.addingTimeInterval(-60) && sleepDate <= span.start
+                }
+                gaps.append(Gap(start: previous.end, end: span.start,
+                                cause: caused ? "system sleep" : nil))
             }
         }
 
@@ -144,6 +155,19 @@ final class SessionTimeline {
             }
         }
         return .events
+    }
+
+    /// Wall-clock instants of `sleep` manifest records (system-sleep
+    /// interruptions written by the capture pipeline while armed).
+    private static func readSleepDates(from session: URL) -> [Date] {
+        guard let data = try? Data(contentsOf: session.appendingPathComponent("manifest.jsonl")) else {
+            return []
+        }
+        return data.split(separator: UInt8(ascii: "\n")).compactMap { raw in
+            guard let line = try? JSONDecoder().decode(ManifestLine.self, from: Data(raw)),
+                  line.type == ManifestLine.typeSleep else { return nil }
+            return Date(timeIntervalSince1970: line.unixTime)
+        }
     }
 
     private init(session: URL, mode: RecordingStore.RecordMode, spans: [Span],

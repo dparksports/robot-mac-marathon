@@ -37,6 +37,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 struct SecurityRobotMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
+    init() {
+        // Start observing sleep/wake before any view materializes so armed
+        // sessions are cushioned even if the Status tab is never opened,
+        // and allowlist the configured push host through the armed network
+        // gate (Settings keeps this in sync on edits).
+        SleepInterruptionMonitor.shared.applyGateAllowlist()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

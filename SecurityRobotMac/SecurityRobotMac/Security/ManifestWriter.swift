@@ -10,6 +10,7 @@ struct ManifestLine: Codable, Equatable {
     static let typeHeader = "header"
     static let typeSegment = "segment"
     static let typeEvents = "events"
+    static let typeSleep = "sleep"
 
     let seq: Int
     let type: String
@@ -74,6 +75,22 @@ final class ManifestWriter {
             prev: "",
             unixTime: Date().timeIntervalSince1970,
             info: "frames=\(record.frames)"
+        ))
+    }
+
+    /// System-sleep interruption record (accidental power button,  Sleep,
+    /// lid close) — lets the Recordings browser label the resulting gap.
+    /// The verifier tolerates unknown line types; the chain walks every
+    /// line regardless.
+    func appendSleepInterruption(at date: Date = Date()) {
+        enqueueLine(ManifestLine(
+            seq: 0,
+            type: ManifestLine.typeSleep,
+            file: nil,
+            sha256: nil,
+            prev: "",
+            unixTime: date.timeIntervalSince1970,
+            info: "cause=system-sleep"
         ))
     }
 

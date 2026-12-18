@@ -127,10 +127,7 @@ struct RecordingsView: View {
             Spacer()
             Text("\(SessionTimelineView.duration(timeline.totalRecorded)) recorded")
             Text("· \(timeline.events.count) event\(timeline.events.count == 1 ? "" : "s")")
-            Text(timeline.gaps.isEmpty
-                 ? "· no gaps ≥ \(Int(SessionTimeline.gapThreshold)) s"
-                 : "· \(timeline.gaps.count) gap\(timeline.gaps.count == 1 ? "" : "s")")
-                .foregroundStyle(timeline.gaps.isEmpty ? Color.green : Color.orange)
+            gapSummary(timeline)
             if timeline.mode == .events {
                 Text("· camera off between events is by design")
                     .font(.caption2)
@@ -138,6 +135,19 @@ struct RecordingsView: View {
             }
         }
         .font(.callout.monospacedDigit())
+    }
+
+    /// Gap count with the explained/unexplained split, so a sleep-caused
+    /// hole reads as "that was the power button", not unexplained data loss.
+    private func gapSummary(_ timeline: SessionTimeline) -> Text {
+        if timeline.gaps.isEmpty {
+            return Text("· no gaps ≥ \(Int(SessionTimeline.gapThreshold)) s")
+                .foregroundStyle(Color.green)
+        }
+        let sleepGaps = timeline.gaps.filter { $0.cause != nil }.count
+        let causeNote = sleepGaps > 0 ? " (\(sleepGaps) from system sleep)" : ""
+        return Text("· \(timeline.gaps.count) gap\(timeline.gaps.count == 1 ? "" : "s")\(causeNote)")
+            .foregroundStyle(Color.orange)
     }
 
     private func segmentList(_ timeline: SessionTimeline) -> some View {

@@ -116,6 +116,22 @@ Or you can use the provided bash scripts for continuous looping:
 ### 3. Graceful Exit
 Press `Ctrl+C` once to gracefully terminate recording. The script will safely finalize the `moov` container atom to ensure the `.mov` file is valid and playable before exiting.
 
+### System sleep during a session (power button,  Sleep, lid close)
+
+An explicit sleep — including an **accidental power-button press after arming** — cannot be vetoed by the app: the camera stops within seconds and the Mac freezes. The recorder cushions this by notifying at every moment the user can still be reached:
+
+1. **Immediately** (the ~30 s grace window): a notification banner with sound, a terminal bell, and a loud `!!! SLEEP REQUESTED` line in the session log. Footage captured so far is finalized and safe.
+2. **On wake**: a follow-up banner — *"Recording resumes (paused 9 h 58 min). Camera starts once the Mac is unlocked."* It queues while the Mac is locked and appears the moment you unlock. The launcher loop restarts the recording automatically; no need to re-arm.
+3. **Remote push** (opt-in): a phone/desktop push via an ntfy.sh-style endpoint — the only channel that reaches you *while* the Mac sleeps. Enable it with:
+   ```bash
+   mkdir -p ~/.securityrobot
+   echo "https://ntfy.sh/your-private-topic-name" > ~/.securityrobot/push_url
+   ```
+   Push is sent only on sleep/wake events; remove the file to disable.
+4. **Coverage-gap marker**: if a session is interrupted and never resumes in-process (the Mac stays asleep, or you reboot), the next arm prints *"Previous armed session was interrupted by system sleep at HH:MM:SS — there is a coverage gap."*
+
+The launcher also writes a daily session log (`timelapse_session_YYYY-MM-DD.log`) capturing every banner, watchdog event and frame count, and wraps the loop in `caffeinate -is` so the *idle* sleep timer (e.g. the 1-minute battery profile) cannot end a session on its own. Explicit sleep still ends a recording — keep the Mac lid-open and on AC for a true all-day session.
+
 ## Fixing Corrupted Files
 
 If you have older recordings from a previous version of the script that crashed or failed to save properly (resulting in files missing the `moov` atom), a recovery script is included:
@@ -305,6 +321,17 @@ per armed period: `rec-*.mov` segments, `.mov.sig.json` sidecars, signed
 ### Arming
 
 Same flow as the iPad app: **ARM** → 5 s countdown (cancel from the toolbar) → armed. While armed the app records per the selected mode, prevents idle **system** sleep, and gates its own networking. **DISARM** requires the passcode (default **1234**). While disarmed the capture session is fully stopped — camera and mic draw nothing.
+
+### System sleep while armed (accidental power button)
+
+An explicit sleep — power button,  Sleep, lid close — is a demand macOS doesn't let an app veto: the camera stops within seconds and the whole Mac freezes. The app cushions the mistake instead of preventing it:
+
+- **Immediately**: the open segment is **sealed** (pre-sleep footage stays valid), a notification banner with sound fires, and a `sleep` record is appended to the session's signed manifest.
+- **On wake**: capture restarts right away (no stall-watchdog wait), a second banner reports the pause length, and it appears the moment you unlock — frames only flow again after unlock. The launcher-less app resumes on its own; no re-arm needed.
+- **In the Recordings browser**: the resulting hole is labeled **system sleep** (timeline tooltip + coverage summary) instead of reading as unexplained data loss.
+- **Optional remote push** — Settings → Sleep interruptions: a POST endpoint (e.g. an ntfy.sh topic) that notifies your phone *while the Mac is asleep* — the only channel that reaches you during the gap. The push host is allowlisted through the armed network gate; the CLI recorder reads the same `~/.securityrobot/push_url` when the setting is empty.
+
+Idle sleep is still prevented outright while armed (`SleepKeeper`); this cushion covers the explicit-sleep paths that no assertion can block.
 
 ### Camera passcode
 

@@ -39,6 +39,11 @@ final class NetworkGate: ObservableObject {
         monitor.start(queue: monitorQueue)
     }
 
+    /// Host exempt from the armed block — the configured push endpoint, so
+    /// the sleep-interruption cushion can notify the user while armed.
+    /// Main thread only.
+    @Published private(set) var allowlistedHost: String?
+
     /// Main thread only. Called when the armed profile applies.
     func block() {
         blocked = true
@@ -54,9 +59,16 @@ final class NetworkGate: ObservableObject {
         Logger.app.info("Network gate: unblocked (disarmed)")
     }
 
+    /// Main thread only. nil clears the exemption.
+    func allowHost(_ host: String?) {
+        allowlistedHost = host
+        Logger.app.info("Network gate: push allowlist \(host ?? "none", privacy: .public)")
+    }
+
     /// The only sanctioned way for app code to make a network request.
+    /// While armed, only the allowlisted push host may pass.
     func fetch(_ request: URLRequest) async throws -> Data {
-        if blocked { throw GateError.blocked }
+        if blocked, request.url?.host != allowlistedHost { throw GateError.blocked }
         let (data, _) = try await gatedSession.data(for: request)
         return data
     }
