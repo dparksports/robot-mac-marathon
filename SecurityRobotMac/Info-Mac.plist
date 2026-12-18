@@ -10,6 +10,8 @@
 	<string>Security Robot</string>
 	<key>CFBundleExecutable</key>
 	<string>SecurityRobotMac</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleShortVersionString</key>
 	<string>2026.12.17</string>
 	<key>CFBundleVersion</key>

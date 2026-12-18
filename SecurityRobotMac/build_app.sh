@@ -43,6 +43,13 @@ fi
 cp Info-Mac.plist "$APP_DIR/Contents/Info.plist"
 printf 'APPL????' > "$APP_DIR/Contents/PkgInfo"
 
+# App icon (regenerate with: swiftc make_icon.swift -o build/make_icon &&
+# ./build/make_icon && iconutil -c icns build/AppIcon.iconset -o AppIcon.icns)
+mkdir -p "$APP_DIR/Contents/Resources"
+if [ -f AppIcon.icns ]; then
+    cp AppIcon.icns "$APP_DIR/Contents/Resources/AppIcon.icns"
+fi
+
 # The linker's ad-hoc signature covers only the executable — Gatekeeper then
 # reports a quarantined download as "damaged/incomplete" because the bundle
 # has no resource seal. Re-sign the whole bundle ad-hoc now that Info.plist
