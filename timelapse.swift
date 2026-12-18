@@ -399,9 +399,125 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     }
 }
 
+// MARK: - Sleep/wake user support
+
+/// "Cushion" for an accidental power-button press (or any explicit sleep)
+/// after arming. Explicit sleep is a demand — macOS gives no veto, the
+/// camera dies within seconds, and the process freezes within ~30 s. So the
+/// support strategy is to tell the user at every moment they can be reached:
+///   1. immediately (banner + sound during the grace window),
+///   2. on wake (banner queues while locked, pops on unlock),
+///   3. remotely (opt-in push to ntfy.sh-style endpoint),
+/// plus a marker file that survives if the session never resumes in-process.
+enum SleepSupport {
+    private static let markerPath = NSHomeDirectory() + "/.securityrobot/interrupted_at"
+    private static let pushURLPath = NSHomeDirectory() + "/.securityrobot/push_url"
+
+    /// Optional remote-push endpoint (one URL line, e.g. an ntfy.sh topic).
+    /// Absent file = push disabled.
+    static let pushURL: String? = {
+        guard let data = FileManager.default.contents(atPath: pushURLPath),
+              let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !s.isEmpty else { return nil }
+        return s
+    }()
+
+    private static func stamp() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f.string(from: Date())
+    }
+
+    /// At arm time: a leftover marker means the previous session was cut
+    /// short by sleep and never resumed in-process (Mac stayed asleep, or
+    /// terminal was closed / machine rebooted before wake).
+    static func reportStaleInterruption() {
+        guard let data = FileManager.default.contents(atPath: markerPath),
+              let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !s.isEmpty else { return }
+        print("⚠️  Previous armed session was interrupted by system sleep at \(s) and never resumed — there is a coverage gap.")
+        try? FileManager.default.removeItem(atPath: markerPath)
+    }
+
+    static func handleWillSleep() {
+        let ts = stamp()
+        print("\u{07}!!! SLEEP REQUESTED at \(ts) — recording has stopped. Footage so far is saved; launcher resumes on wake.")
+        try? FileManager.default.createDirectory(
+            atPath: (markerPath as NSString).deletingLastPathComponent,
+            withIntermediateDirectories: true)
+        try? ts.write(toFile: markerPath, atomically: true, encoding: .utf8)
+
+        // Best-effort and fast: the process freezes within ~30 s of this call.
+        DispatchQueue.global().async {
+            banner(message: "Recording stopped by system sleep at \(ts). Footage so far is saved. Recording resumes automatically on wake.", sound: true)
+            push("⚠️ Security recording interrupted by system sleep at \(ts).")
+        }
+    }
+
+    static func handleDidWake() {
+        let ts = stamp()
+        var paused = ""
+        if let data = FileManager.default.contents(atPath: markerPath),
+           let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let slept = DateFormatter("yyyy-MM-dd HH:mm:ss").date(from: s) {
+            let mins = max(1, Int(Date().timeIntervalSince(slept) / 60))
+            paused = mins >= 60 ? " (paused \(mins / 60) h \(mins % 60) min)" : " (paused \(mins) min)"
+        }
+        print("!!! WOKE at \(ts)\(paused) — camera starts delivering frames once the Mac is unlocked.")
+        try? FileManager.default.removeItem(atPath: markerPath)
+
+        DispatchQueue.global().async {
+            banner(message: "Recording resumes\(paused). Camera starts once the Mac is unlocked.", sound: false)
+            push("✅ Security recording resumed at \(ts)\(paused).")
+        }
+    }
+
+    private static func banner(message: String, sound: Bool) {
+        let soundPart = sound ? " sound name \"Sosumi\"" : ""
+        runTool("/usr/bin/osascript", ["-e",
+            "display notification \"\(message)\" with title \"Security Robot\"\(soundPart)"])
+    }
+
+    private static func push(_ message: String) {
+        guard let url = pushURL else { return }
+        runTool("/usr/bin/curl", ["-s", "-m", "8", "-H", "Title: Security Robot", "-d", message, url])
+    }
+
+    private static func runTool(_ path: String, _ args: [String]) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        try? p.run()
+    }
+}
+
+extension DateFormatter {
+    convenience init(_ format: String) {
+        self.init()
+        dateFormat = format
+    }
+}
+
 // MARK: - Main
 
+// Line-buffer stdout: when the launcher pipes output through `tee`, full
+// buffering would hold sleep/wake markers in the pipe until the process
+// exits — exactly when they are needed most.
+setvbuf(stdout, nil, _IOLBF, 0)
+
+SleepSupport.reportStaleInterruption()
+print("Remote push: \(SleepSupport.pushURL != nil ? "enabled (~/.securityrobot/push_url)" : "disabled (create ~/.securityrobot/push_url with an ntfy.sh-style URL to enable)")")
+
 let recorder = TimeLapseRecorder(interval: 1.0)
+
+// Notify the user around system sleep (accidental power button,  Sleep, lid close).
+let wsCenter = NSWorkspace.shared.notificationCenter
+wsCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+    SleepSupport.handleWillSleep()
+}
+wsCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+    SleepSupport.handleDidWake()
+}
 
 // Signal handlers: only set an atomic flag — no complex work here.
 // The actual shutdown happens on the video queue in handleVideo().
