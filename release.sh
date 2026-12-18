@@ -53,15 +53,35 @@ git push origin main
 git tag -a "${TAG}" -m "${VERSION} — ${DESC}"
 git push origin "${TAG}"
 
-# 6. Publish the GitHub release.
+# 6. Build the downloadable artifacts: ad-hoc-signed .app + installer,
+# zipped and checksummed (SHA256SUMS.txt feeds the README verify step).
+STAGE="$(mktemp -d)/robot-mac-gui-${TAG}"
+mkdir -p "${STAGE}"
+ASSET_ARGS=""
+if ./SecurityRobotMac/build_app.sh; then
+    cp -R SecurityRobotMac/build/SecurityRobotMac.app "${STAGE}/"
+    cp "SecurityRobotMac/build/Install Security Robot.command" "${STAGE}/"
+    (cd "${STAGE}" \
+        && zip -qry "robot-mac-gui-${TAG}-macos-arm64.zip" SecurityRobotMac.app "Install Security Robot.command" \
+        && shasum -a 256 "robot-mac-gui-${TAG}-macos-arm64.zip" > SHA256SUMS.txt)
+    ASSET_ARGS="${STAGE}/robot-mac-gui-${TAG}-macos-arm64.zip ${STAGE}/SHA256SUMS.txt"
+    echo "--- Artifacts: ${ASSET_ARGS} ---"
+else
+    echo "WARN: app build failed — publishing release without artifacts"
+fi
+
+# 7. Publish the GitHub release with the artifacts attached.
 if command -v gh >/dev/null 2>&1; then
     if [ -n "${NOTES_FILE}" ] && [ -f "${NOTES_FILE}" ]; then
-        gh release create "${TAG}" --title "${VERSION} — ${DESC}" --notes-file "${NOTES_FILE}"
+        # shellcheck disable=SC2086
+        gh release create "${TAG}" --title "${VERSION} — ${DESC}" --notes-file "${NOTES_FILE}" ${ASSET_ARGS}
     else
-        gh release create "${TAG}" --title "${VERSION} — ${DESC}" --notes "${DESC}"
+        # shellcheck disable=SC2086
+        gh release create "${TAG}" --title "${VERSION} — ${DESC}" --notes "${DESC}" ${ASSET_ARGS}
     fi
 else
-    echo "gh not found — tag ${TAG} pushed; publish release notes manually."
+    echo "gh not found — tag ${TAG} pushed; publish release + artifacts manually:"
+    echo "  upload: ${ASSET_ARGS}"
 fi
 
 echo "--- Released ${VERSION} ---"
