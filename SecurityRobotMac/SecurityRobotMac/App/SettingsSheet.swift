@@ -208,7 +208,7 @@ struct SettingsSheet: View {
     /// via POST — the only channel that reaches the user while the Mac is
     /// asleep, so its host is allowlisted through the armed network gate.
     private var sleepPushSection: some View {
-        Section("Sleep interruptions") {
+        Section("Push notifications") {
             Button {
                 showingPushSetup.value = true
             } label: {
@@ -218,6 +218,14 @@ struct SettingsSheet: View {
                       systemImage: monitor.pushURL == nil ? "bell.slash" : "bell.badge.fill")
             }
             Text("If the armed session is interrupted by a system sleep (power button,  Sleep, lid close) you get a notification immediately and again on wake, and the gap is labeled in the Recordings browser. Push also notifies your device — setup generates a topic, shows a QR code for your phone, and sends a test push to confirm.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Toggle("Send detection photos to my phone", isOn: Binding(
+                get: { UserDefaults.standard.bool(forKey: PhotoPushController.enabledKey) },
+                set: { UserDefaults.standard.set($0, forKey: PhotoPushController.enabledKey) }))
+                .disabled(monitor.pushURL == nil)
+            Text("Away mode: the moment a person is detected while armed, the first frame — timestamp and detection boxes burned in — is pushed to your phone, without waiting out the alarm grace. Repeats cool down like alarm notifications. Photos go to your push topic, so set up push above first; for full privacy, point the endpoint at your own ntfy server. Off by default.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

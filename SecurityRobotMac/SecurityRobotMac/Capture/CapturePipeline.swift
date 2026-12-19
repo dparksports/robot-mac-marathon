@@ -493,7 +493,8 @@ final class CapturePipeline: NSObject, ObservableObject {
     // MARK: Trigger handling (video queue)
 
     private func handleTrigger(kind: SecurityEvent.Kind, score: Double,
-                               pixelBuffer: CVPixelBuffer, now: Date) {
+                               pixelBuffer: CVPixelBuffer, now: Date,
+                               personRects: [CGRect] = []) {
         // Event with segment mapping for playback seek
         writerLock.lock()
         let segName = segmentURL?.lastPathComponent
@@ -509,6 +510,16 @@ final class CapturePipeline: NSObject, ObservableObject {
         // notification with a photo unless cancelled.
         AlarmController.shared.trigger(AlarmPayload(kind: kind, score: score,
                                                     timestamp: now, pixelBuffer: pixelBuffer))
+
+        // Away mode: the first frame of a person event goes straight to the
+        // phone as a photo push, without waiting out the PIN grace. Off
+        // unless enabled in Settings; the controller cools down repeats.
+        if kind == .person {
+            PhotoPushController.shared.pushFirstFrame(
+                AlarmPayload(kind: kind, score: score, timestamp: now,
+                             pixelBuffer: pixelBuffer),
+                personRects: personRects)
+        }
 
         // Clip control — events mode only
         guard armed, RecordingStore.shared.recordMode == .events else { return }
@@ -649,7 +660,8 @@ extension CapturePipeline: AVCaptureVideoDataOutputSampleBufferDelegate,
 
         if let kind = triggeredKind {
             handleTrigger(kind: kind, score: triggeredScore,
-                          pixelBuffer: pixelBuffer, now: now)
+                          pixelBuffer: pixelBuffer, now: now,
+                          personRects: kind == .person ? personRects : [])
         }
 
         // Rotation: events-mode clip deadline, or PTS-age in continuous mode
