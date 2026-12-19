@@ -709,8 +709,14 @@ let recorder = SecurityRecorder(config: config)
 
 // Use DispatchSource signal sources so shutdown runs on the main queue
 // (signal() + polling via Timer didn't work because dispatchMain() doesn't pump RunLoop)
+// SIGHUP: terminal window/tab close — default disposition kills the process
+// instantly and the .mov/.m4a are left unfinalized, so route it through the
+// same graceful exit. SIGPIPE: with the terminal gone, stdout is a dead
+// pipe; ignore it so prints can't kill the process mid-finalize.
 signal(SIGINT, SIG_IGN)
 signal(SIGTERM, SIG_IGN)
+signal(SIGHUP, SIG_IGN)
+signal(SIGPIPE, SIG_IGN)
 
 let sigintSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
 sigintSource.setEventHandler {
@@ -723,6 +729,12 @@ sigtermSource.setEventHandler {
     globalRecorder?.gracefulExit()
 }
 sigtermSource.resume()
+
+let sighupSource = DispatchSource.makeSignalSource(signal: SIGHUP, queue: .main)
+sighupSource.setEventHandler {
+    globalRecorder?.gracefulExit()
+}
+sighupSource.resume()
 
 AVCaptureDevice.requestAccess(for: .video) { videoGranted in
     guard videoGranted else { print("❌ Camera access denied."); exit(1) }

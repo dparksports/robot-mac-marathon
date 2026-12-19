@@ -19,6 +19,15 @@ fi
 # markers) so every session leaves an audit trail next to the recordings.
 LOG="timelapse_session_$(date +%Y-%m-%d).log"
 
+# Forward launcher signals to the recorder so it can finalize its MOV (write
+# the moov atom) instead of dying mid-write. Terminal close (SIGHUP) reaches
+# the recorder's own handler directly (whole process group); this trap makes
+# the launcher exit too instead of relaunching into a dead terminal. One
+# Ctrl+C now exits the loop completely, matching the recorder's banner.
+stop_child() { pkill -TERM -x "$BINARY" 2>/dev/null || true; }
+trap stop_child EXIT
+trap 'stop_child; exit 0' INT TERM HUP
+
 # Block idle sleep while armed (covers the battery-profile 1-minute timer).
 # NOTE: this does NOT block an explicit sleep — power button,  Sleep, lid
 # close. Those are handled by the recorder's banner + push notification

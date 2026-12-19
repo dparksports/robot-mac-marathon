@@ -13,8 +13,12 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     private var videoWriterInput: AVAssetWriterInput?
     private var audioWriterInput: AVAssetWriterInput?
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
-    private let outputURL: URL
+    private var outputURL: URL
+    private let recordingDir: String
     private var frameCount: Int64 = 0
+    private var segmentFrames: Int64 = 0
+    private var segmentStartWall: Date?
+    private let rotationSeconds: TimeInterval
     private var lastCaptureTime: Date = .distantPast
     private var lastVideoFrameTime: Date = .distantPast
     private let stallTimeout: TimeInterval = 10
@@ -27,6 +31,32 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     private let audioQueue = DispatchQueue(label: "timelapse.audio")
     private var hasAudioDevice = false
     private var writerStarted = false
+    /// Guards writer state (assetWriter / inputs / writerStarted) against the
+    /// audio queue, which reads it from handleAudio while videoQueue rotates
+    /// or finalizes segments.
+    private let writerLock = NSLock()
+
+    init(interval: TimeInterval = 1.0, rotationSeconds: TimeInterval = 900) {
+        self.captureInterval = interval
+        self.rotationSeconds = rotationSeconds
+        recordingDir = FileManager.default.currentDirectoryPath
+        outputURL = TimeLapseRecorder.makeSegmentURL(dir: recordingDir)
+        super.init()
+    }
+
+    /// Fresh timestamped segment path. Each segment is finalized (moov atom
+    /// written) every `rotationSeconds`, so a hard kill — power loss,
+    /// shutdown while asleep, SIGKILL — can only leave the *current* segment
+    /// unfinalized instead of the whole session.
+    private static func makeSegmentURL(dir: String) -> URL {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        return URL(fileURLWithPath: "\(dir)/timelapse_\(fmt.string(from: Date())).mov")
+    }
+
+    private func newOutputURL() {
+        outputURL = Self.makeSegmentURL(dir: recordingDir)
+    }
 
     // Timestamp watermark (formatter shared; attributes rebuilt per frame resolution)
     private static let stampFormatter: DateFormatter = {
@@ -36,18 +66,6 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     }()
     private var stampAttrs: [NSAttributedString.Key: Any]?
     private var stampAttrsWidth = 0
-
-    init(interval: TimeInterval = 1.0) {
-        self.captureInterval = interval
-
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        let ts = fmt.string(from: Date())
-        let cwd = FileManager.default.currentDirectoryPath
-        self.outputURL = URL(fileURLWithPath: "\(cwd)/timelapse_\(ts).mov")
-
-        super.init()
-    }
 
     // MARK: - Setup
 
@@ -143,6 +161,7 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         isRecording = true
         startStallWatchdog()
         print("Time-lapse started (1 frame/\(captureInterval)s + audio) → \(outputURL.path)")
+        print("Segments rotate every \(Int(rotationSeconds))s: a hard kill can only lose the current segment.")
         print("Press Ctrl+C to stop and save.")
         print("Watchdog: auto-restart if no video frames for \(Int(stallTimeout))s (e.g. after sleep/wake).")
     }
@@ -154,9 +173,20 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
         stallTimer = nil
         captureSession.stopRunning()
 
+        finalizeWriter()
+    }
+
+    /// Marks the writer inputs finished and writes the moov atom — the step
+    /// that turns header+mdat into a playable MOV. Every shutdown path goes
+    /// through here: clean stop, stall watchdog, disk guard, and segment
+    /// rotation. A process that dies any other way (SIGHUP before the flag
+    /// is seen, SIGKILL, power loss) leaves the current segment unfinalized;
+    /// rotation caps that loss at `rotationSeconds` of footage.
+    @discardableResult
+    private func finalizeWriter() -> Bool {
         guard let writer = assetWriter else {
             print("No writer was initialized — nothing to save.")
-            return
+            return false
         }
 
         // Check writer status before trying to finish
@@ -165,7 +195,7 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
             if let err = writer.error {
                 print("Writer error: \(err)")
             }
-            return
+            return false
         }
 
         videoWriterInput?.markAsFinished()
@@ -183,15 +213,35 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
 
         if writer.status == .failed {
             print("Writer failed: \(writer.error?.localizedDescription ?? "unknown error")")
+            return false
         }
 
         if FileManager.default.fileExists(atPath: outputURL.path) {
             let size = (try? FileManager.default.attributesOfItem(atPath: outputURL.path)[.size] as? Int64) ?? 0
             let mb = Double(size) / 1_000_000
-            print("Saved \(frameCount) frames → \(outputURL.path) (\(String(format: "%.1f", mb)) MB)")
+            print("Saved \(segmentFrames) frames → \(outputURL.path) (\(String(format: "%.1f", mb)) MB)")
         } else {
             print("Warning: output file not found.")
         }
+        return true
+    }
+
+    /// Close the current segment; the next delivered frame opens a fresh one.
+    /// Runs on videoQueue, serialized with handleVideo, so there is no race
+    /// with frame handling or stop().
+    private func rotateSegment() {
+        finalizeWriter()
+        writerLock.lock()
+        writerStarted = false
+        assetWriter = nil
+        videoWriterInput = nil
+        audioWriterInput = nil
+        adaptor = nil
+        writerLock.unlock()
+        sessionStartTime = nil
+        segmentStartWall = nil
+        segmentFrames = 0
+        newOutputURL()
     }
 
     // MARK: - Disk space check
@@ -298,7 +348,11 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
             sessionStartTime = pts
             assetWriter!.startWriting()
             assetWriter!.startSession(atSourceTime: pts)
+            writerLock.lock()
             writerStarted = true
+            segmentStartWall = Date()
+            segmentFrames = 0
+            writerLock.unlock()
 
             // Check for immediate writer failure
             if assetWriter!.status == .failed {
@@ -321,11 +375,19 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
 
         if adaptor!.append(pixelBuffer, withPresentationTime: pts) {
             frameCount += 1
+            segmentFrames += 1
             if frameCount % 60 == 0 {
                 let elapsed = Double(frameCount) * captureInterval
                 let mins = Int(elapsed) / 60
                 let secs = Int(elapsed) % 60
                 print("  \(frameCount) frames (\(mins)m \(secs)s elapsed)")
+            }
+            // Rotate on schedule: finalize this segment (moov written) and
+            // let the next frame open a fresh file.
+            if let segStart = segmentStartWall,
+               Date().timeIntervalSince(segStart) >= rotationSeconds {
+                print("Rotating segment (>= \(Int(rotationSeconds))s).")
+                rotateSegment()
             }
         } else {
             print("Failed to append video frame \(frameCount)")
@@ -336,14 +398,17 @@ class TimeLapseRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     }
 
     private func handleAudio(_ sampleBuffer: CMSampleBuffer) {
-        // Only write audio if writer is active
-        guard writerStarted,
-              let writer = assetWriter, writer.status == .writing else { return }
-
-        guard let input = audioWriterInput, input.isReadyForMoreMediaData else { return }
-        if !input.append(sampleBuffer) {
-            // Don't spam — just silently skip failed audio appends
-        }
+        // Snapshot writer state under the lock: rotateSegment()/stop() on
+        // videoQueue may nil these refs (or mark inputs finished) while this
+        // audioQueue callback is in flight. Appending to a finished input
+        // merely returns false; the lock keeps the ref reads race-free.
+        writerLock.lock()
+        let active = writerStarted
+        let input = audioWriterInput
+        writerLock.unlock()
+        guard active, let input, input.isReadyForMoreMediaData,
+              input.append(sampleBuffer) else { return }
+        // Don't spam — just silently skip failed audio appends
     }
 
     // MARK: - Timestamp watermark
@@ -441,7 +506,7 @@ enum SleepSupport {
 
     static func handleWillSleep() {
         let ts = stamp()
-        print("\u{07}!!! SLEEP REQUESTED at \(ts) — recording has stopped. Footage so far is saved; launcher resumes on wake.")
+        print("\u{07}!!! SLEEP REQUESTED at \(ts) — recording pauses. The current segment is finalized by the stall watchdog ~10s after wake (footage since the last rotation is at risk only if the Mac is shut down or loses power while asleep). Recording resumes automatically on wake.")
         try? FileManager.default.createDirectory(
             atPath: (markerPath as NSString).deletingLastPathComponent,
             withIntermediateDirectories: true)
@@ -449,7 +514,7 @@ enum SleepSupport {
 
         // Best-effort and fast: the process freezes within ~30 s of this call.
         DispatchQueue.global().async {
-            banner(message: "Recording stopped by system sleep at \(ts). Footage so far is saved. Recording resumes automatically on wake.", sound: true)
+            banner(message: "Recording paused by system sleep at \(ts). It resumes automatically on wake.", sound: true)
             push("⚠️ Security recording interrupted by system sleep at \(ts).")
         }
     }
@@ -521,12 +586,23 @@ wsCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queu
 
 // Signal handlers: only set an atomic flag — no complex work here.
 // The actual shutdown happens on the video queue in handleVideo().
+// SIGHUP: closing the terminal window/tab (or its shell exiting) sends it to
+// the whole process group — the default disposition kills the process
+// instantly and the MOV is left unfinalized (no moov atom), so route it
+// through the same graceful shutdown as Ctrl+C / SIGTERM.
+// SIGPIPE: once the terminal is gone, stdout (the pipe to tee) is dead;
+// ignoring it lets prints fail harmlessly instead of killing the process
+// mid-finalize.
 signal(SIGINT) { _ in
     OSAtomicIncrement32(&shouldStop)
 }
 signal(SIGTERM) { _ in
     OSAtomicIncrement32(&shouldStop)
 }
+signal(SIGHUP) { _ in
+    OSAtomicIncrement32(&shouldStop)
+}
+signal(SIGPIPE, SIG_IGN)
 
 AVCaptureDevice.requestAccess(for: .video) { videoGranted in
     guard videoGranted else { print("Camera access denied."); exit(1) }
