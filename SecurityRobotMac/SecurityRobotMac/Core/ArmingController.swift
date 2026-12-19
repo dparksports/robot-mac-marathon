@@ -1,8 +1,9 @@
 import Foundation
 import os
 
-/// Port of the iPad `ArmingController`: disarmed → 5 s countdown → armed,
-/// disarm requires the passcode. On the Mac the armed profile keeps the
+/// Port of the iPad `ArmingController`: disarmed → user-configurable
+/// countdown (default 30 s) → armed, disarm requires the passcode. On the
+/// Mac the armed profile keeps the
 /// screen on (it's the monitor), throttles capture to the configured fps,
 /// enables recording, and prevents system sleep.
 ///
@@ -20,7 +21,15 @@ final class ArmingController: ObservableObject {
         case awaitingPasscode
     }
 
-    static let countdownSeconds = 5
+    /// Grace between pressing Arm and the armed session starting, so the
+    /// user can leave the room. UserDefaults-backed and read at use time
+    /// like the other settings, so changes apply to the next countdown.
+    static let countdownSecondsKey = "securityrobotmac.armingCountdownSeconds"
+    var countdownSeconds: Int {
+        get { UserDefaults.standard.object(forKey: Self.countdownSecondsKey) as? Int ?? 30 }
+        set { UserDefaults.standard.set(newValue, forKey: Self.countdownSecondsKey) }
+    }
+
     static let defaultPasscode = "1234"
 
     /// Salted hash of the current passcode ("rounds:salt:hash"), v1.7.0+.
@@ -91,7 +100,7 @@ final class ArmingController: ObservableObject {
     func arm() {
         guard state == .disarmed else { return }
         state = .countdown
-        countdownRemaining = Self.countdownSeconds
+        countdownRemaining = max(countdownSeconds, 1)
         Logger.app.info("Arming countdown started")
         let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }

@@ -16,6 +16,7 @@ struct SettingsSheet: View {
         NavigationStack {
             Form {
                 detectionSection
+                armingSection
                 alarmSection
                 recordingSection
                 sleepPushSection
@@ -85,6 +86,24 @@ struct SettingsSheet: View {
                 Text("60 s").tag(60)
                 Text("120 s").tag(120)
             }
+        }
+    }
+
+    // MARK: Arming
+
+    private var armingSection: some View {
+        Section("Arming") {
+            Picker("Grace before armed", selection: Binding(
+                get: { arming.countdownSeconds },
+                set: { arming.countdownSeconds = $0 }
+            )) {
+                Text("5 s").tag(5)
+                Text("30 s").tag(30)
+                Text("60 s").tag(60)
+            }
+            Text("Pressing Arm waits this long before the camera and mic turn on — time to leave the room. Cancel any time during the countdown.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
